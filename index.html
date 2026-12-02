@@ -1,0 +1,2019 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sector Sweep — Radar Approach Control</title>
+<!--
+  Sector Sweep — a CRT-style air traffic control arcade game.
+  Single file, no dependencies. Open in any modern browser.
+
+  Structure:
+    [CSS]        CRT scope look + HUD panels
+    [HTML]       header stats, canvas stage, side strip panel, overlays
+    [JS core]    pure simulation (no DOM): spawn, flight model, landing gate,
+                 separation monitor, scoring — exposed as window.SECTOR_SWEEP
+    [JS view]    canvas renderer (sweep, blips, leader lines, CRT post)
+    [JS input]   mouse/keyboard controller commands
+-->
+<style>
+  :root{
+    --ink:#02060a;          /* deep scope background */
+    --glass:#041008;        /* panel background (phosphor dark green) */
+    --edge:#12351f;         /* hairlines */
+    --p1:#7dffb2;           /* bright phosphor */
+    --p2:#3fbf76;           /* medium phosphor */
+    --p3:#1c6b40;           /* dim phosphor */
+    --amber:#ffc24a;        /* caution / departure strip */
+    --red:#ff5f56;          /* conflict / error */
+    --cyan:#7ce8ff;         /* selection accent */
+    --mono:"JetBrains Mono","IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#000;color:var(--p2);font-family:var(--mono);}
+  body{overflow:hidden;}
+
+  #app{display:flex;flex-direction:column;height:100%;min-height:0;}
+
+  /* ---------- top status bar (bezel) ---------- */
+  header{
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:7px 12px;background:#050d09;border-bottom:1px solid var(--edge);
+    font-size:11px;letter-spacing:.12em;text-transform:uppercase;
+  }
+  header .brand{color:var(--p1);font-size:13px;letter-spacing:.28em;}
+  header .brand small{display:block;font-size:9px;letter-spacing:.18em;color:var(--p3);}
+  .stat{color:var(--p3);white-space:nowrap;}
+  .stat b{color:var(--p1);font-weight:600;letter-spacing:.06em;}
+  .stat.caution b{color:var(--amber)}
+  .stat.critical b{color:var(--red)}
+  .stat.blink b{animation:blink 1s steps(2,end) infinite}
+  @keyframes blink{50%{opacity:.2}}
+  header .spacer{flex:1}
+  button{
+    font:inherit;font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--p2);background:#07150e;border:1px solid var(--edge);
+    padding:5px 10px;border-radius:3px;cursor:pointer;
+  }
+  button:hover{color:var(--p1);border-color:var(--p2);box-shadow:0 0 8px #0f4d2b inset}
+  button.on{color:var(--p1);border-color:var(--p2)}
+
+  main{flex:1;display:flex;min-height:0;}
+
+  /* ---------- scope ---------- */
+  #stage{flex:1;position:relative;min-width:0;background:#000;}
+  canvas#scope{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair;}
+  #crt{
+    position:absolute;inset:0;pointer-events:none;mix-blend-mode:normal;
+    background:
+      radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,.72) 100%),
+      repeating-linear-gradient(to bottom, rgba(0,0,0,.30) 0 1px, rgba(0,0,0,0) 1px 3px);
+    animation:flicker 4.7s steps(60,end) infinite;
+  }
+  @keyframes flicker{0%,100%{opacity:.92}17%{opacity:1}52%{opacity:.88}73%{opacity:.97}}
+
+  /* ---------- side panels (flight strips) ---------- */
+  aside{
+    width:296px;flex:none;background:var(--glass);border-left:1px solid var(--edge);
+    padding:10px;font-size:11.5px;line-height:1.45;overflow:auto;
+  }
+  aside h2{
+    font-size:10px;letter-spacing:.22em;color:var(--p3);margin:12px 0 6px;
+    border-bottom:1px solid var(--edge);padding-bottom:4px;font-weight:400;
+  }
+  aside h2:first-child{margin-top:2px}
+  .strip{
+    display:grid;grid-template-columns:auto auto 1fr auto;gap:6px;align-items:center;
+    padding:4px 6px;margin-bottom:3px;border:1px solid var(--edge);border-radius:3px;
+    background:#061209;color:var(--p2);cursor:pointer;
+  }
+  .strip:hover{border-color:var(--p2)}
+  .strip.sel{border-color:var(--cyan);color:var(--p1);box-shadow:0 0 0 1px #1d5b6e inset}
+  .strip.dep{border-style:dashed}
+  .strip .cs{color:var(--p1);letter-spacing:.08em}
+  .strip.dep .cs{color:var(--amber)}
+  .strip .alt{color:var(--p2)}
+  .strip .hdg{color:var(--p3);text-align:right}
+  .strip .st{text-align:right;color:var(--p3);font-size:10px;letter-spacing:.1em}
+  .strip.warn{border-color:#6b4a12}
+  .strip.warn .st{color:var(--amber)}
+  .strip.bad{border-color:#5d1a17}
+  .strip.bad .st{color:var(--red)}
+  .empty{color:var(--p3);padding:6px 2px;}
+  kbd{
+    font:inherit;font-size:10px;background:#08170f;border:1px solid var(--edge);
+    border-radius:3px;padding:0 4px;color:var(--p1);
+  }
+  .help{color:var(--p2);opacity:.9}
+  .help div{margin:3px 0}
+  .help .k{display:inline-block;width:104px;color:var(--p3)}
+
+  /* ---------- overlays (start / end of shift) ---------- */
+  .overlay{
+    position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(0,4,2,.86);z-index:5;padding:18px;
+  }
+  .overlay.show{display:flex}
+  .card{max-width:640px;text-align:center;border:1px solid var(--edge);background:#040d07;
+    padding:22px 26px;border-radius:6px;box-shadow:0 0 40px #041c10 inset}
+  .card h2{margin:0 0 4px;font-size:24px;letter-spacing:.3em;color:var(--p1);font-weight:500}
+  .card h3{margin:0 0 14px;font-size:10px;letter-spacing:.28em;color:var(--p3);font-weight:400}
+  .card p{color:var(--p2);text-align:left;line-height:1.7;margin:10px 0;font-size:12px}
+  .card p b{color:var(--p1)}
+  .card .go{font-size:14px;padding:9px 30px;letter-spacing:.24em;margin-top:10px}
+  .card .scores{display:flex;gap:18px;justify-content:center;margin:14px 0;color:var(--p3);font-size:11px}
+  .card .scores div b{display:block;font-size:20px;color:var(--p1);letter-spacing:.06em}
+
+  /* coach band: the training lesson's current instruction, pinned under the scope */
+  #coach{
+    position:absolute;left:50%;bottom:14px;transform:translateX(-50%);
+    max-width:min(720px,92%);pointer-events:none;z-index:6;
+    background:rgba(2,10,5,.88);border:1px solid var(--p3);border-radius:4px;
+    padding:8px 14px;color:var(--p1);font-size:11.5px;line-height:1.55;letter-spacing:.02em;
+    box-shadow:0 0 18px rgba(0,0,0,.6);display:none;white-space:normal;text-align:left;
+  }
+  #coach.show{display:block}
+  #coach.done{border-color:var(--p1)}
+  #coach b{color:#fff}
+
+  @media (max-width:900px){ aside{display:none} }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">SECTOR SWEEP<small>RADAR APPROACH CONTROL — KSEA</small></div>
+    <span class="stat">SHIFT <b id="uiClock">00:00</b></span>
+    <span class="stat">SCORE <b id="uiScore">0</b></span>
+    <span class="stat">LAND <b id="uiLanded">0</b></span>
+    <span class="stat">GO&#8209;AROUND <b id="uiGo">0</b></span>
+    <span class="stat" id="wrapConflict">CONFLICT <b id="uiConflict">0</b></span>
+    <span class="stat" id="wrapStrikes">STRIKES <b id="uiStrikes">0/3</b></span>
+    <span class="spacer"></span>
+    <button id="btnPause">PAUSE</button>
+    <button id="btnTrain">TRAINING</button>
+    <button id="btnSound" class="on">AUDIO ON</button>
+    <button id="btnHelp">HELP</button>
+    <button id="btnRestart">NEW SHIFT</button>
+  </header>
+
+  <main>
+    <div id="stage">
+      <canvas id="scope"></canvas>
+      <div id="crt"></div>
+
+      <div class="overlay show" id="ovStart">
+        <div class="card">
+          <h2>SECTOR SWEEP</h2>
+          <h3>AIR TRAFFIC CONTROL — ARCADE RADAR SIM</h3>
+          <p>You are on the <b>Tower/Radar combined position</b> at a single-runway airport.
+             Aircraft enter your scope from all edges heading for the field.</p>
+          <p><b>1. Select</b> an aircraft (click its blip or its flight strip).<br>
+             <b>2. Click a point on the scope</b> to vector it there — the plane turns onto that track.<br>
+             <b>3. Spin the wheel</b> (or drag) while a plane is selected to change its speed.<br>
+             <b>4. Land them:</b> a green approach corridor runs out from the runway threshold.
+             An aircraft crossing the <b>final gate</b> on course, spaced behind the traffic ahead,
+             is handed off to Tower and lands automatically.</p>
+          <p>Aircraft that cross the gate <b>off-course, too low or too close</b> are sent around (−30).
+             Two aircraft inside the separation minimum for 2 seconds is a <b>loss of separation</b> —
+             a strike. Three strikes end the shift. Fuel runs out if you hold someone too long.</p>
+          <button class="go" id="btnStart">TAKE THE POSITION</button>
+          <p style="text-align:center;margin:12px 0 0"><button id="btnTrainStart">START WITH A TRAINING LESSON</button></p>
+        </div>
+      </div>
+
+      <div id="coach"></div>
+
+      <div class="overlay" id="ovEnd">
+        <div class="card">
+          <h2 id="endTitle">SHIFT OVER</h2>
+          <h3 id="endReason">THREE STRIKES LOGGED</h3>
+          <div class="scores">
+            <div>SCORE<b id="endScore">0</b></div>
+            <div>LANDED<b id="endLanded">0</b></div>
+            <div>BEST<b id="endBest">0</b></div>
+            <div>SHIFT<b id="endClock">00:00</b></div>
+          </div>
+          <p id="endRank" style="text-align:center;letter-spacing:.2em;color:var(--p1)"></p>
+          <button class="go" id="btnAgain">FLY ANOTHER SHIFT</button>
+        </div>
+      </div>
+
+      <div class="overlay" id="ovHelp">
+        <div class="card">
+          <h2>OPERATIONS MANUAL</h2>
+          <h3>CONTROLS &amp; RULES</h3>
+          <p>
+            <kbd>click blip / strip</kbd> select aircraft · <kbd>Esc</kbd> deselect<br>
+            <kbd>click scope</kbd> vector to that point (turns onto the track)<br>
+            <kbd>wheel / drag</kbd> speed ±5 kt within limits · <kbd>S</kbd> slow · <kbd>F</kbd> full thrust<br>
+            <kbd>H</kbd> hold (orbit) at current fix · <kbd>A</kbd> resume direct to destination<br>
+            <kbd>G</kbd> clear for ILS approach (auto-vector to the corridor)<br>
+            <kbd>Tab</kbd> next arrival · <kbd>Space</kbd> pause · <kbd>N</kbd> new shift
+          </p>
+          <p><b>Landing.</b> The dashed green line is the final approach course. An aircraft that
+            crosses the amber <b>GATE</b> marker aligned with the course, at or above the glide path,
+            and at least the minimum spacing behind the one ahead → landing (+100, +bonus for
+            smooth spacing). Crossing it anywhere else → go-around (−30).</p>
+          <p><b>Hazards.</b> Loss of separation (blips flash red) = strike. Out of fuel = strike and
+            a crash marker on the scope. Departures are launched automatically from the runway —
+            they follow a published yellow departure track, so don't park arrivals on it.</p>
+          <button class="go" id="btnHelpClose">BACK TO THE SCOPE</button>
+        </div>
+      </div>
+    </div>
+
+    <aside>
+      <h2>ACTIVE TRAFFIC <span id="uiCount"></span></h2>
+      <div id="uiStrips"><div class="empty">— no traffic —</div></div>
+      <h2>SELECTED</h2>
+      <div id="uiDetail" class="empty">— none selected —</div>
+      <h2>PROCEDURES</h2>
+      <div class="help">
+        <div><span class="k">vector</span> click a point on the scope</div>
+        <div><span class="k">speed</span> wheel / drag, or <kbd>S</kbd>/<kbd>F</kbd></div>
+        <div><span class="k">hold</span> <kbd>H</kbd> orbit in place</div>
+        <div><span class="k">approach</span> <kbd>G</kbd> clear for ILS</div>
+        <div><span class="k">separation</span> <b id="uiSepPx">—</b> px radar minimum</div>
+      </div>
+      <h2>EVENT LOG</h2>
+      <div id="uiLog" class="help"><div class="empty">— quiet —</div></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   CORE — pure simulation, no DOM. Exposed as window.SECTOR_SWEEP so the
+   headless test harness (test/smoke.js) can drive it directly.
+   Coordinate system: world units are "px" of a 1000x700 virtual scope;
+   the renderer scales that to the canvas, so physics is resolution-free.
+   ===================================================================== */
+(() => {
+const CORE = {};
+
+// ---------- math helpers ----------
+const TAU = Math.PI * 2;
+const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
+// robust angle wrap into [-PI, PI) — plain % mishandles values at/beyond -PI
+const wrapPi = a => { a = Math.atan2(Math.sin(a), Math.cos(a)); return a; };
+const angDiff = (a,b) => wrapPi(a - b);
+const lerp = (a,b,t) => a + (b-a)*t;
+function rng(){ return Math.random(); }
+
+// ---------- tuning ----------
+const CFG = {
+  W: 1000, H: 700,                 // virtual scope size
+  rwy: { x: 520, y: 430, hdg: -Math.PI/2, len: 96 },  // runway centre, pointing "up" (north)
+  corridorLen: 300,               // final approach course length upwind
+  gateDist: 120,                  // gate marker distance from threshold along the corridor
+  sepMin: 46,                     // radar separation minimum (world px)
+  wakeMin: 62,                    // spacing needed behind a heavier arrival at the gate
+  landGap: 78,                    // min distance between consecutive landing rollouts
+  turnRate: 0.62,                 // rad/s standard-rate turn
+  vMin: 120, vMax: 340,           // speed limits (world px / sim second)
+  spawnAlt: 9000, patternAlt: 6000, glideAlt: 3000, touchdownAlt: 0, patternOffset: 120,
+  descentFpm: 1700, climbFpm: 1500, // altitude change rate (ft per sim second)
+  fuelStart: 210,                 // sim seconds of endurance after entering the sector
+  fuelReserve: 45,                // below this the crew declares minimum fuel (warning)
+  conflictGrace: 2.0,             // seconds inside separation before it becomes a strike
+  strikesMax: 3,
+  spawnEveryStart: 9.5, spawnEveryMin: 3.6, rampSeconds: 420,
+  depEvery: 11.0,
+  scoreLand: 100, scoreGoAround: -30, scoreConflictStrike: -150, scoreFuelStrike: -120,
+};
+
+// ---------- world geometry (derived) ----------
+const RW = {
+  x: CFG.rwy.x, y: CFG.rwy.y, hdg: CFG.rwy.hdg, len: CFG.rwy.len,
+  // unit vector pointing upwind along the approach corridor
+  ux: Math.cos(CFG.rwy.hdg), uy: Math.sin(CFG.rwy.hdg),
+};
+// signed corridor coordinate of a point: POSITIVE = short of the gate (upwind side, north
+// of it), negative = past the gate. The approach corridor lies at alongGate > 0, up to
+// +corridorLen. RW.u points from the threshold *north* (upwind); inbound aircraft fly
+// south toward the gate and cross it into negative territory — that crossing is the landing judge.
+const alongGate = p => (p.x - RW.gate.x)*RW.ux + (p.y - RW.gate.y)*RW.uy;
+RW.threshold = { x: RW.x - RW.ux * (RW.len/2), y: RW.y - RW.uy * (RW.len/2) }; // near end (downwind end of rollout is the far end)
+RW.gate      = { x: RW.threshold.x + RW.ux * CFG.gateDist, y: RW.threshold.y + RW.uy * CFG.gateDist };
+RW.corridorEnd = { x: RW.threshold.x + RW.ux * CFG.corridorLen, y: RW.threshold.y + RW.uy * CFG.corridorLen };
+// glide path as a function of distance short of the gate (world px) -> required altitude
+function glideAltAt(distShort){ return CFG.glideAlt + distShort * 9; } // 3000 ft at the gate, rising upwind
+
+const CALLSIGN_AIRLINES = ["SKW","NWA","ASA","UAL","DAL","JBU","FDX","ACA","SAS","KLM","QFA","ANA","JAL","CES","FFT","VOO","IBE","AAL"];
+const ROUTES_OUT = [ // published departure tracks (heading, fix distance) — "yellow tracks"
+  { hdg: -Math.PI/2 - 0.6, name:"ROBER", dist: 340 },
+  { hdg: -Math.PI/2 + 0.6, name:"DEEPE", dist: 340 },
+  { hdg:  Math.PI,          name:"LAKEE", dist: 330 },
+  { hdg:  0,                name:"SUNNT", dist: 330 },
+];
+
+let idSeq = 1;
+const core = CORE.state = {
+  running:false, paused:false, over:false,
+  time:0, score:0, landed:0, goArounds:0, conflicts:0, strikes:0,
+  planes:[], events:[], best:0, spawnTimer:4, depTimer:6, selected:null,
+  training:false, train:null, hint:null,
+};
+
+// ---------- visual reasoning aids (computed once per step, drawn by the view) ----------
+// Predicted close approaches: fly both aircraft on their CURRENT headings for up to
+// 8 s and report any pair that would pass within sepMin. The renderer draws these as
+// amber connectors BEFORE they become strikes, so the player can see a conflict coming.
+CORE.predict = function(){
+  const HORIZON = 8, out = [];
+  const ps = core.planes.filter(p => (p.kind==="arr"||p.kind==="dep") && p.state==="air" && !p.dead);
+  for (let i=0;i<ps.length;i++) for (let j=i+1;j<ps.length;j++){
+    const a = ps[i], b = ps[j];
+    if (Math.abs(a.alt-b.alt) > 1200) continue;   // vertical separation resolves it
+    let bestD = Infinity, bestT = 0, prevD = Math.hypot(a.x-b.x,a.y-b.y);
+    const dt = 0.25;
+    for (let t=dt;t<=HORIZON;t+=dt){
+      const ax = a.x + Math.cos(a.hdg)*a.spd*t, ay = a.y + Math.sin(a.hdg)*a.spd*t;
+      const bx = b.x + Math.cos(b.hdg)*b.spd*t, by = b.y + Math.sin(b.hdg)*b.spd*t;
+      const d = Math.hypot(ax-bx, ay-by);
+      if (d < bestD){ bestD = d; bestT = t; }
+      prevD = d;
+    }
+    if (bestD < CFG.sepMin*1.6) out.push({ a:a.id, b:b.id, t:bestT, d:bestD });
+  }
+  return out;
+};
+
+// ---------- training scenario: the scripted first shift ----------
+// Two arrivals and one departure, each with an objective that teaches one rule:
+// vectoring, the approach clearance + gate, spacing behind traffic ahead, and not
+// parking on the runway for a departure. Objectives are evaluated from real events;
+// hints show what to do next, and completion shows a debrief instead of the shift-over
+// card. Free play is unaffected — CORE.reset() clears all of this.
+const TRAINING = {
+  // Scope frame: north (upwind) is NEGATIVE y. Arrivals fly south -> north, so they
+  // must spawn at LARGE y (south edge). The corridor lives at alongGate > 0 which is
+  // ABOVE the gate (smaller y); a spawn below the gate line starts with along < 0 and
+  // the overshoot guard recycles it downwind. Spawns below the scope bottom (y > CFG.H)
+  // are outside inBounds' margin (H+320) and despawn within two seconds — which is why
+  // earlier attempts "lost" both arrivals at t≈1.5s.
+  // arrival 1: inbound off the SOUTH-EAST corner, needs one vector onto the corridor.
+  arr1: { x: RW.gate.x + 240, y: CFG.H - 60, hdg: Math.atan2(RW.threshold.y - (CFG.H-60), RW.threshold.x - (RW.gate.x+240)), spd: 240, alt: CFG.patternAlt },
+  // arrival 2: joins BEHIND a1 on the corridor so the spacing lesson is guaranteed.
+  arr2: { x: RW.gate.x, y: CFG.H - 60 + CFG.wakeMin*1.9, hdg: Math.atan2(RW.threshold.y - (CFG.H-60+CFG.wakeMin*1.9), RW.threshold.x - RW.gate.x), spd: 240, alt: CFG.patternAlt },
+};
+// The overshoot guard in arrStep recycles any arrival already more than corridorLen+20
+// past the gate line into a downwind leg on its FIRST step — which would instantly
+// hijack a training spawn placed that far south. Suppress it for the lesson's scripted
+// aircraft; trainStep re-arms the flag once the player takes over in step 1, so the
+// normal safety net is back exactly when the student is flying.
+CORE.setNoOvershoot = function(id, v){ const p = byId(id); if (p) p._noOvershoot = !!v; };
+CORE.trainLaunchDep = function(){
+  const tr = core.train; if (!tr || tr.dep != null) return false;
+  const busy = core.planes.some(p => (p.state==="landing"||p.state==="clear") && !p.dead);
+  if (busy) return false;
+  const p = CORE.spawnDeparture();
+  tr.dep = p.id;
+  return true;
+};
+CORE.startTraining = function(){
+  CORE.reset();
+  core.running = true; core.training = true;
+  core.spawnTimer = Infinity; core.depTimer = Infinity;   // no random traffic during the lesson
+  const a1 = mkPlane({ kind:"arr", x:TRAINING.arr1.x, y:TRAINING.arr1.y, hdg:TRAINING.arr1.hdg,
+    spd:TRAINING.arr1.spd, alt:TRAINING.arr1.alt, targetAlt:CFG.patternAlt });
+  const a2 = mkPlane({ kind:"arr", x:TRAINING.arr2.x, y:TRAINING.arr2.y, hdg:TRAINING.arr2.hdg,
+    spd:TRAINING.arr2.spd, alt:TRAINING.arr2.alt, targetAlt:CFG.patternAlt });
+  CORE.setNoOvershoot(a1.id, true); CORE.setNoOvershoot(a2.id, true);
+  logEvent("in", `${a1.cs} inbound from the field — vector him onto the final`);
+  logEvent("in", `${a2.cs} inbound behind ${a1.cs} — watch your spacing`);
+  core.train = {
+    t:0, phase:"brief", depSpawned:false,
+    a1:a1.id, a2:a2.id, dep:null,
+    obj:{ vector:false, approach:false, land1:false, space:false, land2:false, dep:false },
+    stepIdx:0, hintTimer:0, doneAt:null, failed:false,
+  };
+  logEvent("open", "training position — instructor on frequency");
+  CORE.hint = trainHint();
+};
+
+function trainDone(key){
+  const tr = core.train; if (!tr || tr.obj[key]) return false;
+  tr.obj[key] = true;
+  tr.stepIdx = Object.keys(tr.obj).filter(k=>tr.obj[k]).length;
+  logEvent("cmd", `TRAINING — step complete: ${key.replace("_"," ")}`);
+  return true;
+}
+function trainHint(){
+  const tr = core.train; if (!tr) return null;
+  if (tr.failed) return { text:"Both arrivals left the board — press TRAINING to try the lesson again.", done:true };
+  const o = tr.obj;
+  if (o.vector && o.approach && o.land1 && o.space && o.land2 && o.dep)
+    return { text:"Lesson complete — review the debrief.", done:true };
+  const steps = [
+    { text:"STEP 1 — Click the inbound aircraft on your left, then click a point NORTH of it (above the runway). It turns onto that track. Watch its leader line follow your click.", show: !o.vector },
+    { text:"STEP 2 — With it selected, press G (CLEAR APPROACH). It will intercept the dashed green final and fly itself to the amber GATE. Keep it above the glide path — the data block shows what altitude you need at the gate.", show: o.vector && !o.approach },
+    { text:"STEP 3 — Let it track in and cross the gate on course. A landing is automatic once it does.", show: o.approach && !o.land1 },
+    { text:"STEP 4 — A second aircraft now joins behind it on the same final. Landings need spacing: if they get too close at the gate, the second one goes around (−30). Slow the trailing one with the wheel (or S) until a comfortable gap opens.", show: o.land1 && !o.space },
+    { text:"STEP 5 — Good. Clear the second aircraft for the approach (G) and bring it in behind the first.", show: o.space && !o.land2 },
+    { text:"STEP 6 — A departure is holding short. Wait until the runway is clear, then click TAKE OFF to launch it down the yellow track.", show: o.land2 && !o.dep },
+  ];
+  const s = steps.find(s => s.show);
+  return s ? { text:s.text } : null;
+}
+CORE.trainState = () => core.train || null;
+
+function logEvent(kind, text){
+  core.events.push({ t: core.time, kind, text });
+  if (core.events.length > 60) core.events.shift();
+}
+CORE.logEvents = () => core.events;
+
+// ---------- spawning ----------
+function pickCallsign(){
+  const a = CALLSIGN_AIRLINES[(Math.random()*CALLSIGN_AIRLINES.length)|0];
+  return a + String(100 + ((Math.random()*899)|0));
+}
+const HEAVY = /(?:FDX|ACA|KLM|QFA|ANA|JAL|CES|IBE)/;   // wake "heavy" carriers, for spacing demo
+
+CORE.spawnArrival = function(){
+  const edge = (Math.random()*4)|0;
+  let x,y,hdg;
+  const m = 24;
+  const southBand = () => CFG.H*0.6 + rng()*CFG.H*0.3;   // inbounds come from the south: the corridor runs north of the gate
+  if (edge === 0){ x = -m; y = southBand(); hdg = Math.atan2(RW.gate.y - y, RW.gate.x - x) + (rng()*0.4 - 0.2); }
+  else if (edge === 1){ x = CFG.W+m; y = southBand(); hdg = Math.atan2(RW.gate.y - y, RW.gate.x - x) + (rng()*0.4 - 0.2); }
+  // north-edge inbounds enter from above the top of the scope, flying SOUTH. They cross
+  // the whole corridor toward the gate; spawning well off-screen keeps them out of the
+  // corridor mouth before the player ever sees them.
+  else if (edge === 2){ x = RW.gate.x + (-RW.uy)*60 + rng()*160 - 80; y = -(CFG.H*0.5) - rng()*140; hdg = Math.PI/2 + (rng()*0.5-0.25); }
+  else { x = RW.gate.x + (-RW.uy)*(-60) + rng()*160 - 80; y = -(CFG.H*0.5) - rng()*140; hdg = Math.PI/2 + (rng()*0.5-0.25); }
+  // bias initial heading toward the field so traffic is realistic, not random noise
+  const toField = Math.atan2(RW.y - y, RW.x - x);
+  hdg = hdg + angDiff(hdg,toField)*0;   // keep edge heading; player must work it
+  const heavy = HEAVY.test(pickCallsign().slice(0,3));
+  const p = mkPlane({ kind:"arr", x, y, hdg, spd: 250 + rng()*60, alt: CFG.spawnAlt, targetAlt: CFG.patternAlt, heavy });
+  logEvent("in", `${p.cs} inbound FL${String(Math.round(p.alt/100)).padStart(3,"0")} from ${["W","E","S","S"][edge]}`);
+  return p;
+};
+
+CORE.spawnDeparture = function(){
+  const route = ROUTES_OUT[(Math.random()*ROUTES_OUT.length)|0];
+  const p = mkPlane({ kind:"dep", x: RW.x - RW.ux*(RW.len/2), y: RW.y - RW.uy*(RW.len/2),
+                      hdg: RW.hdg, spd: CFG.vMin*0.55, alt: CFG.touchdownAlt, route, phase:"roll" });
+  logEvent("dep", `${p.cs} line up and depart ${route.name}`);
+  return p;
+};
+
+function mkPlane(o){
+  const p = {
+    id: idSeq++, kind: o.kind, cs: pickCallsign(),
+    x:o.x, y:o.y, hdg:o.hdg, spd:o.spd, targetSpd:o.spd,
+    alt:o.alt, targetAlt:o.alt, heavy:!!o.heavy,
+    mode:"direct", waypoint:null, holdFix:null, holdAng:0,
+    fuel: CFG.fuelStart + (o.kind==="dep" ? 90 : 0),
+    state:"air", phase:o.phase||null, route:o.route||null,
+    cleared:false, conflictT:0, flash:0, goArounds:0, trail:[], trailT:0,
+    scoreBonus:0, dead:false,
+  };
+  core.planes.push(p);
+  return p;
+}
+
+// ---------- controller commands (called by view / tests) ----------
+CORE.select = id => { core.selected = id; };
+CORE.deselect = () => { core.selected = null; };
+
+CORE.vectorTo = function(id, x, y){
+  const p = byId(id); if (!p || p.state !== "air") return false;
+  // Repeating the SAME vector is a no-op. A controller (or the autopilot in tests) that
+  // re-issues an unchanged heading every few frames must not restart the leg: each restart
+  // threw away the turn the flight director had already built up and left the nose pointed
+  // at the point instead of at the course, so at the next capture the aircraft was still
+  // ~0.9 rad off axis and its cross-track error GREW through the final (-64 -> +173 in the
+  // trace) and every approach was waved off "off course". Ignore a repeat; only a CHANGED
+  // vector is a new instruction, and that one must start with clean leg bookkeeping.
+  if (p.mode === "vector" && p.waypoint){
+    const wpChanged = Math.abs(p.waypoint.x - x) > 1e-9 || Math.abs(p.waypoint.y - y) > 1e-9;
+    // A repeat of the same heading is not a new instruction — but if we are ALREADY tracking
+    // the final (joinOnly), treat even a repeat as an explicit re-vector: the controller has
+    // taken us OFF the approach again. Staying on it would latch the aircraft to the corridor
+    // forever and no heading command could ever space it.
+    if (!wpChanged && !(p.waypoint.joinOnly && p.mode === "vector")) return true;
+    p._estab = false;              // a NEW leg: the hand-off latch re-arms with it
+  }
+  p.mode = "vector"; p.waypoint = {x,y}; p.holdFix = null;
+  // A controller vector is a NEW leg and must start with clean capture bookkeeping. The
+  // abeam test in flyStep compares this frame's range against _wpPrev, and without this
+  // reset that number still belongs to the leg we were just flying — so the first frame of
+  // the new leg read as "we have flown past it" and captured itself immediately. Every
+  // heading change therefore undid the next approach command one tick later: the aircraft
+  // alternated vector/approach at the control rate, wove across the final with a GROWING
+  // offset, and was waved off for being off course on an approach it never flew.
+  p._wpRef = null; p._wpPrev = null; p._wpClosing = false;
+  return true;
+};
+CORE.setSpeed = function(id, spd){
+  const p = byId(id); if (!p) return;
+  p.targetSpd = clamp(spd, CFG.vMin, CFG.vMax);
+};
+CORE.nudgeSpeed = function(id, d){
+  const p = byId(id); if (!p) return;
+  CORE.setSpeed(id, (p.targetSpd||p.spd) + d);
+};
+CORE.hold = function(id){
+  const p = byId(id); if (!p || p.state !== "air") return;
+  p.mode = "hold"; p.holdFix = { x:p.x, y:p.y }; p.waypoint = null;
+  logEvent("cmd", `${p.cs} fly ahead, hold as instructed`);
+};
+CORE.resumeDirect = function(id){
+  const p = byId(id); if (!p || p.state !== "air") return;
+  p.mode = "direct"; p.waypoint = null; p.holdFix = null;
+};
+CORE.clearApproach = function(id){
+  const p = byId(id); if (!p || p.state !== "air" || p.kind !== "arr") return;
+  // One clean command, one clean path: fly to the transition fix north of the field,
+  // and the flight director (mode "approach") intercepts the final approach course and
+  // tracks it south to the gate. Repeated presses must not re-vector an approach that
+  // is already running — that was what made every earlier attempt bounce mid-final.
+  if (p.mode === "approach" && p.waypoint) return;
+  const along = (p.x - RW.gate.x)*RW.ux + (p.y - RW.gate.y)*RW.uy;
+  const cross = (p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux);
+  // An aircraft the controller has just vectored ONTO the final approach course, inbound
+  // and inside tolerance, is CLEARED — it does not need to be flown backwards to a
+  // transition fix first. Sending such an arrival to the fix (which sits far upwind and to
+  // one side) throws it clean off the course it was already holding: in the trace its
+  // cross-track grew 56 -> 792 while it looped north of the field, and it left the sector
+  // having never reached the gate. Capture it straight onto the final instead — this is
+  // what makes the training lesson's "vector him onto the final, then clear him" sequence
+  // actually land an aircraft.
+  const onFinal = Math.abs(angDiff(p.hdg, RW.hdg)) < 0.35 && Math.abs(cross) < 90;
+  if (onFinal && !(along > CFG.corridorLen * 1.4)){
+    p.mode = "approach"; p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
+    p._wpRef = null; p._wpPrev = null; p._wpClosing = false; p.holdFix = null;
+    logEvent("cmd", `${p.cs} cleared approach — established on the final`);
+    return;
+  }
+  // hand the aircraft off on a side of the fix away from its offset, so the intercept
+  // of the course is always from one side and never overshoots to the other.
+  const fix = { x: RW.corridorEnd.x + (-RW.uy) * Math.sign(cross || 1) * 90, y: RW.corridorEnd.y };
+  p.mode = "approach"; p.waypoint = fix;
+  // A new leg must start with clean capture bookkeeping. Without this reset the aircraft
+  // kept _wpPrev from whatever leg it flew before being cleared — and the generic
+  // abeam-the-waypoint test in flyStep read that stale range as "we have passed it",
+  // capturing the arrival one frame after every controller command. That is what produced
+  // the 10 Hz vector/approach thrash: each autopilot tick re-pointed the aircraft and the
+  // next frame threw it back at the final, so offsets grew across the axis instead of
+  // draining and approaches were judged "off course" they had never actually flown.
+  p._wpRef = null; p._wpPrev = null; p._wpClosing = false;
+  p.holdFix = null;
+  logEvent("cmd", `${p.cs} cleared approach — via ${Math.round(fix.x)},${Math.round(fix.y)} transition`);
+};
+function byId(id){ return core.planes.find(p => p.id === id) || null; }
+CORE.byId = byId;
+
+// ---------- flight model ----------
+function flyStep(p, dt){
+  // speed
+  const acc = 42; // kt-ish units per second of authority
+  if (p.spd < p.targetSpd) p.spd = Math.min(p.targetSpd, p.spd + acc*dt);
+  else if (p.spd > p.targetSpd) p.spd = Math.max(p.targetSpd, p.spd - acc*dt);
+
+  // desired heading — turn the short way: clamp the *signed* error, not the raw wrapped value
+  let want = p.hdg;
+  if (p.mode === "vector" && p.waypoint){
+    // turn the short way: clamp the *signed* error, not the raw wrapped value
+    want = Math.atan2(p.waypoint.y - p.y, p.waypoint.x - p.x);
+    const d = Math.hypot(p.waypoint.x - p.x, p.waypoint.y - p.y);
+    // The waypoint is a point IN THE SKY: the leg ends once we are within one step of
+    // it. A pure distance check can be skipped over at high speed and then the plane
+    // flies away from the fix forever — so also capture when the range stops closing
+    // (we have passed abeam it). The guard only arms after the range has actually been
+    // CLOSING for a frame, so a fresh leg that points away must not self-capture.
+    const sameWp = p._wpRef === p.waypoint;
+    p._wpRef = p.waypoint;
+    const stepCap = p.spd * dt * 1.6;
+    const rangeDrop = sameWp && p._wpPrev != null ? p._wpPrev - d : null;
+    // A vector leg that a controller has just re-pointed must not be judged as "over" the
+    // frame it was set: on every control tick the autopilot's vectorTo creates a NEW
+    // waypoint object, so `sameWp` is false and `_wpPrev` still holds the range to the
+    // PREVIOUS target. That stale number made the first frame of a fresh leg look like we
+    // had flown past abeam it — every aircraft was captured out of its vector leg one tick
+    // after each command, which is what produced the 10 Hz approach/vector thrash and the
+    // axis-crossing offsets that grew instead of draining. Only an actually-closing leg
+    // (armed by the d<250 branch below) can ever be abeam-captured. Declared BEFORE its
+    // use in legDone — a const used above its declaration is a TDZ ReferenceError, and
+    // flyStep has no try/catch, so the exception escaped step() every frame and froze the
+    // whole simulation (no aircraft ever moved; nothing landed).
+    const wasClosing = sameWp && p._wpClosing;
+    const alongNow = (p.x - RW.gate.x)*RW.ux + (p.y - RW.gate.y)*RW.uy;
+    const crossNow = (p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux);
+    // Cross-track TREND bookkeeping for the failed-intercept test below: accumulate how
+    // many px the offset has GROWN since it last shrank. A converging leg keeps this at
+    // zero; a leg that is turning away from the axis builds it up. It must be measured
+    // against a CONTINUOUS leg, and "continuous" includes a repeat of the SAME vector:
+    // the controller re-issues an unchanged heading every 10 frames and vectorTo keeps
+    // the target, but flyStep sees a fresh waypoint object each tick, so keying the reset
+    // on the object identity would zero the counter before it could ever reach the
+    // threshold (-64 -> +174 in the trace: a leg flying away from the axis was never
+    // recognised as failed). Only an actually CHANGED vector restarts the measurement.
+    const absCross = Math.abs(crossNow);
+    const wpXY = p.waypoint;
+    const legContinues = p._prevWpXY && Math.abs(wpXY.x - p._prevWpXY[0]) < 1e-9 && Math.abs(wpXY.y - p._prevWpXY[1]) < 1e-9;
+    if (!legContinues || p._crossPrev == null) p._crossTrend = 0;
+    else p._crossTrend = absCross > p._crossPrev ? p._crossTrend + (absCross - p._crossPrev) : 0;
+    p._prevWpXY = { x: wpXY.x, y: wpXY.y };
+    p._crossPrev = absCross;
+    // A vector leg of an arrival is ended ONLY by the established test below. The generic
+    // point/abeam capture must not apply to arrivals: a joinOnly waypoint sits AT the gate,
+    // so a southbound arrival tracking it has a shrinking range every frame and would be
+    // "captured" out of the approach into heading mode — then re-captured by the test
+    // below, then captured again — thrashing every 1-2 frames. That fight is what made
+    // arrivals weave across the axis with growing offset instead of tracking it.
+    const legDone = p.kind !== "arr" && (d < Math.max(12, stepCap) || (wasClosing && rangeDrop !== null && rangeDrop < -1));
+    // An arrival that is tracking the final (joinOnly) is NOT "established" by this test:
+    // it already IS on the final and needs no hand-off. Worse, a joinOnly waypoint sits at
+    // the gate, so an aircraft north of the field turning back for another approach has
+    // along > 40 while still far off the axis — and the range to that waypoint is then
+    // GROWING every frame (d 203 -> 215 in the trace), which means it has flown abeam of
+    // its own final. Re-running the hand-off here re-drew the same joinOnly leg on every
+    // such frame, and the next control command then pointed it at a fresh fix: that was the
+    // second half of the vector/approach thrash (the first being the stale _wpPrev in
+    // clearApproach). Only an arrival NOT yet tracking the final can be handed off here.
+    const established = p.kind === "arr" && !p._downwind && !p.waypoint.joinOnly &&
+      alongNow > 40 && Math.abs(crossNow) < 90;
+    // An inbound arrival that is ALREADY tracking the axis south of the field must be
+    // handed off to the flight director right there, not flown on to the transition fix.
+    // Without this, clearApproach hands the aircraft a fix ~460 px upwind and the turn
+    // through it throws it clean off the course it was holding: cross-track grows 56 ->
+    // 792 while it loops (the trace), and it leaves the sector having never seen the gate.
+    // The test mirrors `established` but for the south side: aligned with the landing
+    // direction, inside tolerance, and CONVERGING on the axis (_crossTrend == 0 means the
+    // offset has not been growing) — so a plane merely passing through on a wide leg is
+    // not handed off early. This is what makes a lesson arrival that the student vectored
+    // onto the course fly the final instead of being rebuilt at the fix.
+    const trackingIn = p.kind === "arr" && !p._downwind && !p.waypoint.joinOnly &&
+      alongNow < 0 && Math.abs(angDiff(p.hdg, RW.hdg)) < 0.35 &&
+      Math.abs(crossNow) < 90 && p._crossTrend < 12;
+    // A vector leg that runs far past the gate is a failed intercept, not final
+    // approach. The controller keeps re-pointing such an aircraft at the same fix
+    // (the smoke autopilot issues one vector every 10 frames while it is north of
+    // the field), and each repeat rebuilds the leg bookkeeping, so nothing ever
+    // captures: the cross-track just grows (-64 -> +173 in the trace) until the
+    // aircraft flies out of the sector or is waved off "off course at the gate".
+    // Once it is this far upwind with no sign of tracking in, hand it to the
+    // flight director instead — the joinOnly leg below converges on the axis.
+    // The test is NOT a fixed distance north of the gate: an intercepting turn from an
+    // offset course describes a wide arc first (the cross-track peaked at +681 in one
+    // trace) and only then turns back to track in, so a fixed limit waved off aircraft
+    // that were about to converge. The test is whether the leg is actually converging:
+    // if the cross-track has been GROWING for a full second while we are still north of
+    // the corridor and outside tolerance, this leg will never intercept on its own.
+    const wideWorsening = Math.abs(crossNow) > 90 && p._crossTrend >= 60;
+    // The same failure exists on the DOWNWIND side: a vector leg to a point off the axis
+    // (the lesson's trailing aircraft is sent east for spacing and then keeps its heading)
+    // describes a huge arc around that waypoint — cross ran 249 -> 609 while along swung
+    // −34 -> −502, every ~12 s — and an arrival is never abeam-captured, so the leg can
+    // NEVER end: the flight orbits out past the scope edge forever. The trend test above
+    // cannot see it either, because the controller re-points the aircraft every 10 frames
+    // and each changed vector zeroes _crossTrend. If we are far outside the corridor on
+    // EITHER side of the field with no sign of tracking in, hand the flight director over:
+    // the joinOnly leg below flies us back to the axis, which is exactly what a failed
+    // intercept needs. The 300 px threshold is beyond anything an honest vector leg reaches
+    // (the smoke autopilot's fixes sit inside ~150 px of the axis), so this only fires on
+    // genuinely lost traffic.
+    const wideLost = Math.abs(crossNow) > 300 && Math.abs(alongNow) > 150;
+    // A flight NORTH of the field that is CLIMBING away from it has flown past the gate
+    // line into a departure corridor — which in this game's geometry is an out-bound leg,
+    // never a final approach. The old tests only caught this at along > corridorLen*1.4
+    // (420 px), and by then the flight was off the top of the scope: a2's cycle was
+    // go-around → vector to corridorEnd (which sits ~530 px NORTH of the gate, so flying
+    // TO it means flying AWAY from the field) → hand-off at 421 while still northbound →
+    // and the flight director inherited an aircraft crossing the gate line backwards.
+    // The direction test is precise: northbound AND on an out-bound heading (nose away
+    // from the field). NOT "climbing": in this game's altitude model a flight north of
+    // the gate is always clamped down toward the glide path by the descent block, so its
+    // targetAlt sits BELOW it and a climb test never fires (the probe read nb=1, climb=0
+    // on every frame). The nose direction is the actual failure: flying to a fix north of
+    // the gate from north of the gate means flying away from the field.
+    const runningOut = p.kind === "arr" && alongNow > CFG.corridorLen &&
+      Math.cos(p.hdg)*RW.ux + Math.sin(p.hdg)*RW.uy > 0.7;
+    // A downwind leg is exempt from the OLD tests (it is a deliberate out-leg, and its
+    // re-intercept is driven by the overshoot guard), but it is NOT exempt from wideLost:
+    // the census above showed every wide-cross frame at this site belongs to a recycled
+    // flight (dw:true) — that downwind leg itself is what orbits forever. The guard puts
+    // it on a waypoint ~210 px off the axis, but at standard rate the turn to that fix
+    // describes an arc of radius ≈ speed/turnRate (150 kt → 240 px, 240 kt → 390 px), so
+    // the flight swings around the fix with a cross-track far larger than the fix's own
+    // offset and never straightens onto the out-leg. wideLost catches exactly that: once
+    // it is genuinely wide AND clear of the gate line on either side, hand it to the
+    // flight director — the joinOnly leg tracks the course as a LINE (fwd follows along),
+    // which drains the offset and brings it back through the gate. The lesson's second
+    // arrival (a2) is this case: it orbited (cross 610, along −500) for minutes and never
+    // reached "clear him in". A hand-off while on a downwind leg ENDS that leg: the
+    // flight director owns the aircraft from here, and the overshoot guard must not
+    // re-arm underneath it — the next southward pass would point it at a fresh downwind
+    // fix and start the orbit again. endDownwind marks exactly that case; an ordinary
+    // downwind leg (never handed off) keeps its flag untouched.
+    const endDownwind = p.kind === "arr" && p._downwind && wideLost;
+    const driftedPast = p.kind === "arr" && !p.waypoint.joinOnly &&
+      ((!p._downwind && (alongNow > CFG.corridorLen * 1.4 || wideWorsening || runningOut)) || (wideLost && !(endDownwind && p._estab)));
+    // Once a leg has been handed off to the flight director (latch set), the SAME
+    // hand-off must not fire again on the very next frame. The smoke autopilot re-issues
+    // its vector every 10 frames, and each repeat rebuilt the leg bookkeeping, so the
+    // aircraft alternated vector/approach at the control rate: a sawtooth of ~20 px per
+    // cycle (cross -78 -> +174 in the trace) that no tracker could ever drain. Only an
+    // abeam capture or a leg that runs far past the gate re-arms the hand-off; a plain
+    // "inside 90" read on a fresh repeat does not — the flight director owns the aircraft
+    // until the controller flies it OUT of the corridor, which clears the latch.
+    const canHandOff = !p._estab || legDone || driftedPast;
+    if ((established && canHandOff) || (trackingIn && canHandOff) || legDone || (driftedPast && !p._estab)){
+      p._estab = true;             // hand-off latch: this leg is finished, see the guard above
+      // Any leg of an arrival that is NOT a downwind re-intercept ends on the final:
+      // hand over to the flight director instead of heading mode. A plane left in
+      // heading mode wanders off and never lands — and it keeps wandering even after
+      // clearApproach, because "cleared approach" must not be needed twice.
+      const onFinal = p.kind === "arr" && !p._downwind;
+      if (endDownwind){
+        // A hand-off while on a downwind leg ENDS that leg: the flight director owns the
+        // aircraft from here, and the overshoot guard must not re-arm underneath it — the
+        // next southward pass would point it at a fresh downwind fix and start the orbit
+        // again. Clear the flag and route it straight onto the final like any other leg.
+        p._downwind = false;
+        p.mode = "approach"; p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
+        p._wpPrev = null; p._wpRef = null; p._wpClosing = false;
+        // The flight director owns the aircraft now. Until it comes back inside the
+        // corridor width the controller must not re-point it at another fix — that is
+        // what restarted the orbit: the next southward pass put it on a fresh downwind
+        // waypoint and the wide leg began again from scratch.
+        p._noOvershoot = true;
+        logEvent("cmd", `${p.cs} wide of the downwind — joining the final`);
+      } else if (onFinal){
+        p.mode = "approach"; p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
+        p._wpPrev = null; p._wpRef = null; p._wpClosing = false;
+        logEvent("cmd", `${p.cs} established — inbound the gate`);
+      } else {
+        p._wpPrev = null; p._wpRef = null; p._wpClosing = false;
+        p.mode = "heading"; p.waypoint = null;    // leg over: fly the last track outbound
+        // once the downwind leg fix is reached, clear the aircraft for the approach again
+        if (p.kind === "arr" && p._downwind){
+          p._downwind = false;
+          const cross = (p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux);
+          p.mode = "vector";
+          p.waypoint = { x: RW.corridorEnd.x, y: RW.corridorEnd.y };   // re-intercept from upwind
+        }
+      }
+    } else if (d < 250){
+      // inside the capture window and closing — arm the abeam test on this waypoint
+      p._wpClosing = sameWp ? true : (rangeDrop === null || rangeDrop > 0);
+      p._wpPrev = d;
+    } else {
+      p._wpClosing = false; p._wpPrev = d;
+    }
+  } else if (p.mode === "hold" && p.holdFix){
+    const r = 46;                                 // holding pattern radius
+    const a = p.holdAng + dt * (p.spd / r);       // along an arc
+    p.holdAng = a;
+    const cx = p.holdFix.x + Math.cos(a)*r, cy = p.holdFix.y + Math.sin(a)*r;
+    // steer hard toward the arc point
+    want = Math.atan2(cy - p.y, cx - p.x);
+  } else if (p.mode === "direct"){
+    want = Math.atan2(RW.threshold.y - p.y, RW.threshold.x - p.x);
+  } else if (p.mode === "approach" && p.waypoint){
+    // DIAGNOSTIC: confirm the approach branch is actually entered, and with what waypoint.
+    // ONE clean arrival path, two phases:
+    //  A. routing to the transition fix north of the field (waypoint is a real fix);
+    //  B. once established on the final approach COURSE, track the axis south to the gate.
+    // The joinOnly waypoint is NOT a point in the sky — the flight model must never steer
+    // toward it (it sits north of the field, so every "established" arrival flew away
+    // from the gate). Only the tracker below decides where the nose goes.
+    const along = alongGate(p), crossSigned = (p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux);
+    // "Established on the final" means established IN THE LANDING DIRECTION, not merely
+    // parallel to the axis line. The nearAxis capture below keys on alignment with the
+    // course LINE (angDiff vs RW.hdg), which an aircraft flying NORTH along that same
+    // line also satisfies — so a vectored-upwind arrival handed off while still northbound
+    // latched to the corridor and tracked northward forever: cross stayed pinned at ~40
+    // while along grew 80 -> 676, and it left the sector climbing with no go-around.
+    // The test is NOT angDiff vs RW.hdg. RW.u = (cos rwy.hdg, sin rwy.hdg) with
+    // rwy.hdg = -PI/2 gives u = (0,-1), i.e. toward SMALLER y = up the screen. alongGate
+    // projects (p - gate) onto u, so GROWING along means moving to smaller y — and an
+    // arrival flying hdg ≈ -PI/2 (the same direction as RW.hdg) is therefore INBOUND: it
+    // starts south of the gate with along < 0 and lands by carrying along up through zero.
+    // The earlier notes in this block claimed the opposite ("an inbound arrival is at
+    // hdg ≈ +PI/2"), which is what sent every captured arrival into the reversal arc and
+    // then north away from the field: cross stayed pinned at ~42 while along grew
+    // 138 -> 618 and the aircraft despawned climbing, with no go-around. The landing judge
+    // (judgeLanding/committed) uses |angDiff(hdg, RW.hdg)| < 1.2 — i.e. aligned with the
+    // course in either direction, which free play relies on. Here the sign of the
+    // projection of the heading onto RW.u is exact: positive = flying up the corridor.
+    const axisAligned = Math.abs(angDiff(p.hdg, RW.hdg)) < 0.5 || Math.abs(angDiff(p.hdg, RW.hdg + Math.PI)) < 0.5;
+    const northbound = Math.cos(p.hdg)*RW.ux + Math.sin(p.hdg)*RW.uy > 0.7;   // flying up the corridor, toward the gate
+    const southbound = axisAligned && !northbound;                             // parallel to the axis but flying AWAY from the gate
+    if (!p.waypoint.joinOnly){
+      // ESTABLISHED means established ON THE COURSE, not at the fix: capture as soon as
+      // we are near the axis and aligned with it — which for a south-of-field arrival is
+      // long before reaching the transition fix. Waiting for the fix made every inbound
+      // aircraft overfly the field first (the flight director only started turning once
+      // north of the gate, far too late).
+      const nearAxis = Math.abs(crossSigned) < 70 && axisAligned;
+      if (nearAxis && northbound){
+        p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
+        logEvent("cmd", `${p.cs} established on the final approach course`);
+      } else if (along > 0 && northbound && Math.abs(crossSigned) < 150){
+        // North of the gate, near the axis, but pointing AWAY from the field: there is no
+        // final to join yet and flying to the transition fix is a backwards leg — that arc
+        // (cross 40 -> 737 in the trace) always ends outside the sector. Fly the published
+        // reversal instead: extend upwind on the runway track, turn onto the DOWNWIND
+        // (parallel to the course, offset by half the corridor width), and come back
+        // through the fix to re-intercept from one side like any other arrival.
+        const off = 90 * Math.sign(crossSigned || 1);   // downwind on the side of our offset
+        want = Math.atan2(RW.uy, RW.ux) + (crossSigned >= 0 ? -Math.PI/2 : Math.PI/2);
+        p._revExt = (p._revExt || 0) + 1;
+        if (!p._revFix){
+          p._revFix = { x: p.x + RW.ux*240 + (-RW.uy)*off, y: p.y + RW.uy*240 + (-RW.ux)*off };
+          logEvent("cmd", `${p.cs} flown past the final — extend upwind, downwind ${off > 0 ? "left" : "right"}`);
+        }
+        want = Math.atan2(p._revFix.y - p.y, p._revFix.x - p.x);
+      } else {
+        want = Math.atan2(p.waypoint.y - p.y, p.waypoint.x - p.x);   // fly to the transition fix
+      }
+    } else if (northbound && along > 0){
+      // Same reversal applies once the flight director owns the aircraft: an arrival that
+      // was latched onto the corridor while still northbound must not track north forever.
+      const off = 90 * Math.sign(crossSigned || 1);
+      if (!p._revFix){
+        p._revFix = { x: p.x + RW.ux*240 + (-RW.uy)*off, y: p.y + RW.uy*240 + (-RW.ux)*off };
+        logEvent("cmd", `${p.cs} flown past the final — extend upwind, downwind ${off > 0 ? "left" : "right"}`);
+      }
+      want = Math.atan2(p._revFix.y - p.y, p._revFix.x - p.x);
+    } else if (northbound && along > -CFG.corridorLen*2){
+      // Northbound SOUTH of the gate (a fly-over that was judged "not established"): it is
+      // still inside the pattern; keep it climbing out on the runway track rather than
+      // turning back across the field — the overshoot guard will put it on a downwind.
+      want = Math.atan2(RW.uy, RW.ux);
+    }
+    if (p.waypoint.joinOnly){
+      // Track the final approach COURSE as a line, not as a point. The course is the axis
+      // through the gate with direction RW.hdg; an inbound arrival flies it in the OPPOSITE
+      // direction (RW.hdg + PI). Aiming at RW.hdg itself aimed every established arrival
+      // away from the field — that single sign error was why nothing ever reached the gate.
+      // The correction must reflect how far off COURSE we are, not the raw offset: a plane
+      // already 250 px east of the axis but flying straight along it is NOT turning toward
+      // it, and capping that (as before) froze it at max rudder forever. Aim instead at a
+      // point far AHEAD OF THE AIRCRAFT ON THE COURSE — not on its heading. Take our own
+      // station, project forward ALONG THE RUNWAY TRACK in the direction we are flying on it
+      // (northbound: +RW.u; southbound: −RW.u), then pull that point back onto the axis by
+      // our cross-track error. The bearing to it is the intercept we need; once on the axis
+      // it degenerates to "maintain course", which is exactly what a final approach is.
+      // Projecting along p.hdg instead of along the course was the bug that made every
+      // captured arrival climb away: an aircraft 42 px off the axis but pointed north keeps
+      // its cross-track error constant, so this aim point degenerates to "maintain heading"
+      // and the offset never drains — cross stayed pinned at ~42 while along grew
+      // 138 -> 618 and it left the sector climbing with no go-around.
+      const look = 200;                                // px ahead of us along the course
+      // fwd must follow the TRACK, not whether the nose happens to point upwind: an
+      // aircraft aligned with the axis but flying AWAY from the gate (northbound while
+      // north of it) has a positive projection yet is heading out of the sector. The
+      // reversal branch above never fired because its condition required southbound, so
+      // this tracker silently kept the lesson aircraft pinned at cross ≈ 43 climbing to
+      // 6000 ft until it despawned. Keying fwd on the sign of along makes the aim point
+      // sit back toward the gate whenever we are outside it — a true return leg.
+      const fwd = along >= 0 ? -1 : 1;
+      const ax = p.x + RW.ux*look*fwd, ay = p.y + RW.uy*look*fwd;
+      want = Math.atan2(ay - crossSigned*(-RW.uy) - p.y, ax - crossSigned*(-RW.ux) - p.x);
+      // DIAGNOSTIC: report what this tracker decided, so probes can tell it apart from the
+      // reversal branch above (which `return`s and never reaches here).
+      // Once close to the axis with a small heading error the look-ahead converges only
+      // asymptotically — tens of px of offset never drain at standard rate. Near the field,
+      // aim at a point on the axis AHEAD OF US in our direction of flight, far enough away
+      // that flying there drains our remaining offset AND straightens us onto the course
+      // before we reach it. Aiming at the gate itself overshoots: it turns us toward the
+      // axis and we straddle it, crossing with a large heading error instead.
+      // NOTE the sign: RW.u points UP the corridor (away from the gate), so "straight ahead
+      // on the inbound course" is at −lead·RW.u — which is why the term carries a minus in
+      // front of RW.ux/RW.uy. The old condition gated this on `along < 0`, i.e. only south
+      // of the gate, so an arrival captured north of the gate (lesson step 2 hands off at
+      // along ≈ +43) fell back to the look-ahead above and kept flying straight north:
+      // cross stayed pinned at ~42 while grew 138 -> 618. The window is now |along| <
+      // corridorLen*2 on either side, which covers both the normal inbound capture and the
+      // upwind hand-off; beyond it the plain look-ahead still flies us to the axis first.
+      // A point on the axis at signed along-distance `tgt` from the gate. NOTE the sign:
+      // crossSigned is measured with the PERPENDICULAR unit vector n = (−uy, ux), so pulling
+      // a point back onto the axis means subtracting crossSigned·n — i.e. adding
+      // crossSigned·(uy, −ux). The old code added crossSigned·n instead, which put the aim
+      // point at TWICE our offset from the axis (cross 43 → target cross 86) and commanded
+      // a heading exactly parallel to the runway: the aircraft then flew straight north at a
+      // constant 43 px offset, its leader line visibly pointing past the field, and sailed
+      // through the gate climbing with no go-around. With the correct sign this is a true
+      // intercept: the bearing to an axis point ahead of us always converges onto the course.
+      // The aim point must be an ABSOLUTE position: gate + tgt·u − cross·n, where
+      // n = (−uy, ux) is the perpendicular used to measure crossSigned. Subtracting our
+      // own position afterwards turns it into a pure DIRECTION vector — which is exactly
+      // what atan2 needs, and keeps the bearing from depending on how far we are from the
+      // target. (The previous form dropped the −p term, so every along-relative target
+      // degenerated to ±90° regardless of position.)
+      // Absolute position of a point ON THE AXIS at signed along-distance `tgt` from the
+      // gate: axis(t) = gate + t·u, where u = (ux,uy). Our own crossSigned is measured
+      // against that same axis, so the aim point must NOT be shifted by it — shifting it
+      // just moves the target back to our own offset and the commanded heading degenerates
+      // to due north again (want stayed +PI/2 in every trace sample while along ran out).
+      const axisPoint = (tgt) => ({ x: RW.gate.x + tgt*RW.ux, y: RW.gate.y + tgt*RW.uy });
+      const aimAxis = (tgt) => { const q = axisPoint(tgt); return Math.atan2(q.y - p.y, q.x - p.x); };
+      // A hand-off from a WIDE leg (cross far beyond the corridor width): the near-field
+      // window below cannot apply and the line tracker's gentle corrections turn far too
+      // slowly to drain an offset of this size — the flight sailed out past the scope edge
+      // at cross 800+ while still northbound. Fly a direct leg to the upwind END of the
+      // corridor instead: it converges on the course from wherever we are, and once inside
+      // the window below the normal tracking takes over. This is what makes a flight that
+      // was handed off from a runaway downwind orbit actually come back through the gate.
+      if (Math.abs(crossSigned) >= 150){
+        // Aim at a point ON THE COURSE LINE AHEAD OF US, not at the corridor end. The
+        // old aim orbited: from west of the field the bearing to that single far point
+        // swung around it, and the flight circled the point at a radius equal to its
+        // turn radius (speed/turnRate ≈ 240 px at 150 kt) — cross never drained below
+        // ~300 in the trace. The along-lead aim converges monotonically from either side
+        // (the near-window tracker's own comment says exactly this); with lead=radius the
+        // intercept is tangent, so the flight reaches the course line without orbiting it.
+        // (the old wLead=240 aimed AHEAD of us, which for a flight northbound and west
+        // of the field is a point further north-west — it kept flying out to y=1020 and
+        // left the board. The corridor-end aim below is what actually converges.)
+        const wLead = 0;
+        // "Ahead" is keyed to the NOSE, not to which side of the gate we are on. The
+        // south-of-gate version (along<0 ⇒ aim south) reversed its own target as soon
+        // as the flight crossed abeam: a2 converged to cross 162 at t=29.5 and then
+        // ran NORTH again to 416 instead of finishing the final (the same sawtooth the
+        // near window's comment describes). A northbound flight is extending upwind on
+        // purpose — aim ahead of its nose and let the procedure turn reverse it.
+        // "Ahead" is keyed to which way we want to TRAVEL on this leg: a flight south
+        // of the gate flies it inbound (southbound ⇒ aim south); a flight north of the
+        // gate is extending upwind on purpose, so aim north and let the procedure turn
+        // reverse it. Keying this to the nose instead (wNorth) aimed a wide flight that
+        // happened to be turning north at a point further north: a2 ran from cross 595
+        // out past y=1020 and left the board at t=9 without ever converging.
+        const wfwd = along >= 0 ? 1 : -1;
+        // For a flight SOUTH of the gate (the normal inbound case) the corridor end is
+        // ahead: aim at it. For a flight NORTH of the gate the corridor end is BEHIND
+        // us, and flying "to" it means flying backwards — that is what made a2 orbit the
+        // top of the scope at radius ≈ its turn radius (cross never drained below ~300).
+        // North of the gate the converging target is the axis point abeam: draining the
+        // offset sideways, not running up or down the course.
+        const q = axisPoint(along >= 0 ? CFG.corridorLen : along);
+        want = Math.atan2(q.y - p.y, q.x - p.x);
+      } else if (Math.abs(along) < CFG.corridorLen*2 && Math.abs(crossSigned) < 150){
+        // Near the field, on or close to the course line: aim at a point ON THE AXIS a fixed
+        // distance AHEAD OF US in the direction we are flying it (northbound: along + lead).
+        // The old code aimed at a fixed point relative to the GATE (−lead, always south of
+        // it), so an aircraft north of the gate was told to fly backwards. Aiming ahead of
+        // us is direction-agnostic and correct on both sides of the gate — provided "ahead"
+        // is measured along the axis. The look-ahead above already aims at a point that
+        // carries our cross-track error removed, so it alone does not turn us back: an
+        // aircraft north of the gate flying north keeps its along growing (131 -> 567 in
+        // the trace) and leaves the sector. When we are outside the gate on a northbound
+        // track, aim down the axis at the gate instead — that is a genuine return leg.
+        const lead = 120;   // stable intercept geometry (was max(240, |cross|*3))
+        if (along > 0 && !southbound){
+          // A northbound flight outside the gate is leaving the field on the wrong side.
+          // No point aim recovers this: with ux≈0 every along-relative target degenerates
+          // to a constant ±90° command, and a same-offset parallel point is geometrically
+          // indistinguishable from straight ahead (want stayed −1.57 while along ran out
+          // 300 → 640 in the trace). Fly a published PROCEDURE TURN instead, as a small
+          // state machine on p._pt: extend upwind to the outbound fix, turn once through
+          // ~200° of heading change, and roll out inbound (southbound) on a track parallel
+          // to the course, offset to the far side so the arc has room. The legs are LINES
+          // aimed ahead of us, never points — a point target reverses its bearing the
+          // moment we pass abeam it and drags the nose back mid-leg.
+          p.targetAlt = CFG.patternAlt;   // room for the turn arc, clear of the glide path
+          // Reverse TOWARD the axis, not away from it: with ux≈0 a point offset to the
+          // same side as our cross-track is geometrically indistinguishable from straight
+          // ahead (the bearing never rotates — want stayed −1.57 while along ran out). The
+          // far-side offset gives the aim a real angle that bites across the course line,
+          // and the arc then crosses the axis instead of orbiting it.
+          const side = crossSigned >= 0 ? -1 : 1;      // reverse toward the field axis
+          const legLen = 240 + Math.max(0, along);     // long enough that the arc never runs out of scope
+          if (!p._pt){
+            p._pt = { outAlong: along + legLen, off: crossSigned + 150*side, turn: 0, entryHdg: p.hdg };
+          }
+          // The reversal must be MEASURED from entry, not read from the current heading:
+          // a flight that entered already pointing south (a2 at t≈10.3 was crossing the
+          // gate line northbound and its nose followed the axis) is mid-reversal, not
+          // outbound — an instantaneous "nose is inbound" test handed it straight back to
+          // the wide tracker at cross 150 every cycle (the loop: returnleg for 4 seconds,
+          // then wide for 8). Accumulate the heading change since the turn began and only
+          // roll out once ~200° has actually been turned.
+          const dTurn = angDiff(p.hdg, p._pt.entryHdg);
+          p._pt.turn = Math.max(p._pt.turn || 0, Math.abs(dTurn));
+          const pt = p._pt;
+          const turnDone = p._pt.turn > 3.5;   // ~200° turned: the reversal is real
+          if (!turnDone){
+            // OUTBOUND leg: a point on the course line ahead of us, offset to the far
+            // side. The bearing starts ~45° off the nose — standard rate can bite into it.
+            // Aim at a point off the course line NEAR US (the axis point abeam), not at
+            // the far outbound fix: with ux≈0 the bearing to any far along-offset point
+            // is ≈ straight ahead and never rotates, so the turn never starts (a2 flew
+            // north off the top of the scope on exactly this aim). The near offset point
+            // gives a real ~60° heading command; the arc then runs out upwind by itself
+            // and the measured-turn test below decides when to roll out.
+            const q = axisPoint(along);
+            want = Math.atan2(q.y + (-RW.uy)*pt.off - p.y, q.x - RW.ux*pt.off - p.x);
+          } else {
+            // INBOUND leg: hold the parallel track by aiming SOUTH of us on our own
+            // offset line (a point behind would be captured abeam and re-drawn forever).
+            const ax = p.x + (-RW.ux)*250, ay = p.y + (-RW.uy)*250;
+            want = Math.atan2(ay + (-RW.uy)*pt.off - p.y, ax - RW.ux*pt.off - p.x);
+            // Once we are back south of the outbound fix's along AND heading inbound, the
+            // turn is over: drop the state so the normal trackers (wide leg / near window)
+            // drain the remaining offset and fly the final.
+            if (along < pt.outAlong - 100 && p._pt.turn > 3.5){
+              p._pt = null;
+            }
+          }
+        } else {
+          want = aimAxis(along + lead*fwd);
+        }
+      }
+    }
+    p._prevAlong = along;
+  } else if (p.mode === "depTrack" && p.route){
+    const fx = RW.x + Math.cos(p.route.hdg)*p.route.dist, fy = RW.y + Math.sin(p.route.hdg)*p.route.dist;
+    want = Math.atan2(fy - p.y, fx - p.x);
+  }
+  const maxTurn = CFG.turnRate * dt * (p.kind === "dep" && p.alt < 4000 ? 1.35 : 1);
+  const d = angDiff(want, p.hdg);   // signed shortest error in (-PI, PI]
+  p.hdg += clamp(d, -maxTurn, maxTurn);
+  // keep heading wrapped — an unwrapped hdg drifts past ±PI and every later
+  // angDiff comparison against the runway course silently stops matching
+  p.hdg = wrapPi(p.hdg);
+
+  // move
+  p.x += Math.cos(p.hdg) * p.spd * dt;
+  p.y += Math.sin(p.hdg) * p.spd * dt;
+
+  // fuel burn (endurance clock)
+  p.fuel -= dt * (1 + (p.spd - CFG.vMin) / (CFG.vMax - CFG.vMin) * 0.6);
+
+  // altitude profile — the player works course and spacing; altitude follows the glide
+  // path automatically once an arrival is INSIDE the final corridor (between the gate
+  // and up to corridorLen short of it). Outside that window traffic stays at its last
+  // assigned step-down, so fly-overs keep their cruise altitude.
+  if (p.kind === "arr"){
+    const along = alongGate(p);                   // >0 = short of the gate (upwind), <0 = past it
+    // Is this aircraft still INBOUND toward the gate? Project its velocity on the
+    // runway axis: RW.uy is -1, so a negative d(along)/dt means along is growing —
+    // it is flying up the corridor toward the gate. Outbound traffic (a go-around,
+    // or an arrival that flew past and is being extended downwind) has a positive
+    // rate: along is shrinking, it is leaving the gate behind.
+    const closing = Math.sin(p.hdg) * RW.uy < -0.2;
+    // The glide path only exists UPWIND of the gate, and only for as far as the
+    // published corridor reaches. An aircraft that got cleared out past the end of
+    // it — which is exactly what a vectored or go-around arrival does — must NOT be
+    // pushed up by the 9 ft/px gradient: at along=600 that floor reads 8400 ft and
+    // turns an approach into a climb that flies away off the top of the scope. So
+    // both the "on the path" window and its floor stop at the corridor end.
+    const inCorridor = along >= 0 && along < CFG.corridorLen && closing;
+    const dGate = Math.min(Math.max(0, along), CFG.corridorLen);
+    const floor = (along >= 0 && closing) ? glideAltAt(dGate) : CFG.glideAlt;
+    let tgt;
+    if (inCorridor){
+      // Inside the corridor: lock onto the glide path. The crew flies the path, so pull
+      // the clearance down onto it and take lead — descend early enough that we CROSS
+      // the gate on or below the path instead of arriving 2500 ft high over the runway.
+      const leadFt = Math.min(1200, p.spd * 3.2);   // distance/speed lead for a stable path
+      p.targetAlt = Math.min(p.targetAlt, floor + CFG.descentFpm * 1.5);
+      tgt = Math.min(p.targetAlt, p.alt, floor + leadFt);
+    } else {
+      // Outside the corridor: normal step-down clearance — but a CLEARED arrival is
+      // already committed to this approach, so pre-position its altitude on the path as
+      // a function of distance short of the gate, whether it still lies south (along<0)
+      // or has reached upwind of it. Without this an arrival crosses the gate at 4600 ft
+      // and gets waved off "too high" — which is what every earlier attempt hit.
+      const cleared = p.mode === "approach";
+      tgt = p.targetAlt;
+      // A procedure-turn flight is OFF the final: it holds pattern altitude while it
+      // extends upwind and reverses. The glide-path pre-positioning below must not
+      // configure an approach for it — at along 188 (inside corridorEnd but northbound,
+      // so outside the corridor by definition) the clamp commanded "descend to 3900"
+      // with a 6000 ft clearance and pulled the flight down into the pattern mid-turn.
+      // "On a turn" must be read BEFORE the flight director's tracker releases p._pt —
+      // that happens inside flyStep, which runs before this block, so by here the flag
+      // is already null for every procedure-turn flight (the probe kept showing the
+      // descent clamp winning at along 58-172). The heading test is the reliable one:
+      // northbound while cleared means we are extending upwind or reversing.
+      // The flight director's joinOnly tracker runs BEFORE this block and rewrites
+      // p.targetAlt to patternAlt every frame of a procedure turn — so the reliable
+      // signal is "cleared, north of the gate, and its own clearance says climb"
+      // (targetAlt above current altitude). A configured approach never asks that:
+      // the corridor lock pulls targetAlt down onto the path, and outside it the
+      // glide clamp caps the clearance below the aircraft.
+      const onTurn = cleared && along >= 0 && p.targetAlt > p.alt + 50;
+      if (cleared && !onTurn){
+        const dShort = Math.min(Math.max(0, along), CFG.corridorLen);  // capped: the path ends at the corridor end
+        // The window must cover the WHOLE approach: a cleared aircraft is handed off to a
+        // transition fix ~580 px out, so a short window switched descent on far too late
+        // for the published descent rate to bleed 5000+ ft — and by then the flight had
+        // also drifted well off the axis, which is why every go-around said "off course".
+        // Keying descent to distance ALONG the corridor (not straight-line range) also
+        // stops a wide cross-track error from suppressing it.
+        const captureWindow = CFG.corridorLen * 4.2;        // covers the fix hand-off too
+        // The cap is capped: beyond corridorEnd the path has ended, and a flight up
+        // there is on an out-bound leg (procedure turn / vector), not configuring an
+        // approach. Without this bound the clamp re-descended every recycled flight to
+        // 3900 ft at along 60+ — which is exactly the altitude that makes the next
+        // pass arrive wide and low and gets waved off again.
+        if (dShort < captureWindow && along <= CFG.corridorLen)
+          tgt = Math.min(tgt, glideAltAt(dShort) + 900);    // arrive at gate altitude, not above it
+      }
+      // A flight FAR upwind of the field is nowhere near an approach: the glide path at
+      // its distance is below the floor, so this block pushed every far out-leg down into
+      // the pattern and recycled it (at along 600+ the command was "descend to 3900" —
+      // the procedure-turn climb had to fight it every frame). Hold instead: keep the
+      // last clearance, neither climbing nor descending, until it comes back inside the
+      // capture window. A go-around puts a flight at along ≈ +180 with this same geometry,
+      // and without the hold its own descent is what drags it back into the failed pass.
+      // (corridorLen*2 was too late: the procedure-turn fix sits AT along+240+, i.e.
+      // ~540 px out, and the glide clamp pulled the flight down into the pattern mid-
+      // turn — alt 3900 at along 188 with a 6000 ft clearance. The bound is now just
+      // beyond corridorEnd: anywhere upwind of it there is no approach to configure.)
+      if (onTurn || along > CFG.corridorLen + 150){
+        tgt = Math.max(tgt, p.alt);
+      }
+    }
+    // The over-field clamp must not fight a flight that is CLIMBING on its own
+    // clearance: the procedure-turn tracker commands patternAlt while it extends and
+    // reverses, and this clamp silently cancelled that climb (alt stuck at 4043 with
+    // targetAlt 6000 through the whole turn in the trace). It still applies to every
+    // descent — fly-overs are caught by the judge below on those.
+    if (Math.abs(along) < 240 && p.targetAlt <= p.alt + 50){
+      // over the field: never let an arrival climb on a straight leg — that is how
+      // fly-overs escaped being judged. Descent still follows the assigned step-down.
+      tgt = Math.min(tgt, p.alt);
+    }
+    tgt = clamp(tgt, floor, CFG.spawnAlt);        // never cleared below the path
+    if (p.alt > tgt) p.alt = Math.max(tgt, p.alt - CFG.descentFpm*dt);
+    else p.alt = Math.min(p.alt + CFG.climbFpm*0.35*dt, tgt);
+  } else if (p.kind === "dep" && p.phase === "climb"){
+    p.alt += CFG.climbFpm * dt;
+  }
+}
+function distShortOfGate(p){ return alongGate(p); }
+
+// ---------- departure lifecycle ----------
+function depStep(p, dt){
+  if (p.phase === "roll"){
+    p.rollT = (p.rollT || 0) + dt;
+    const need = 2.6;
+    p.x += Math.cos(RW.hdg) * lerp(40, CFG.vMin*1.05, p.rollT/need) * dt;
+    p.y += Math.sin(RW.hdg) * lerp(40, CFG.vMin*1.05, p.rollT/need) * dt;
+    if (p.rollT >= need){
+      p.phase = "climb"; p.mode = "depTrack"; p.hdg = p.route.hdg; p.targetSpd = 260;
+      logEvent("air", `${p.cs} airborne ${p.route.name}`);
+    }
+    return;
+  }
+  flyStep(p, dt);
+  const d = Math.hypot(p.x - RW.x, p.y - RW.y);
+  if (d > p.route.dist || p.alt > 8000){ p.dead = true; logEvent("out", `${p.cs} left the sector (${p.route.name})`); }
+}
+
+// ---------- arrival landing gate ----------
+// Signed distance travelled along the corridor axis between frames tells us
+// when a plane crosses the gate line.
+function arrStep(p, dt){
+  flyStep(p, dt);
+  const along = (p.x - RW.gate.x)*RW.ux + (p.y - RW.gate.y)*RW.uy; // >0 short of gate, <0 past it
+  const prevAlong = p._along == null ? along : p._along;
+  p._along = along;
+
+  if (p.state === "air" && ((prevAlong > 0 && along <= 0) || (prevAlong < 0 && along >= 0))){
+    judgeLanding(p);   // judgeLanding repositions on go-around and resets _along itself
+  } else if (p.state === "air" && p.mode === "approach"){
+    // A cleared arrival can JUMP the gate line in one frame: at 240 px/s a 60 Hz step
+    // is 4 px, but any hiccup (a big dt after a stall) steps past 0 without ever being
+    // on either side of it. If the last two samples straddle the line — or a cleared
+    // aircraft simply flies deep past it — that IS its approach crossing: judge it once.
+    const crossedBand = (prevAlong > -40 && along < 40) || (along < -CFG.corridorLen*1.2);
+    if (crossedBand && !p._judged){ p._judged = true; judgeLanding(p); }
+    // A judgment that found the aircraft "not established" is not a verdict on this
+    // approach — it is a statement that we have not yet flown one. The old code latched
+    // _judged for the whole flight, so an arrival that overflew the field while still
+    // turning in (the common case: capture happens south of the gate) was never judged
+    // again and could land on a later pass without ever being checked. Re-arm it once the
+    // aircraft is CLEAR OF THE GATE LINE IN BOTH AXES — past it along the corridor AND
+    // outside the corridor width across it. A straddle (large offset, small along) must
+    // NOT re-arm: that is the same incomplete approach continuing, and re-arming there
+    // judged the aircraft on every frame of its turn-in, which buried real approaches in
+    // "off course" wave-offs.
+    if (p._judged && p.state === "air" && along < -CFG.corridorLen*0.5){
+      const across = Math.abs((p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux));
+      if (across > CFG.corridorLen*0.6) p._judged = false;
+    }
+  }
+  // An aircraft that has flown well past the gate line without landing is put back on a
+  // downwind leg: fly out parallel to the course, then re-intercept from upwind.
+  const overshoot = along < -(CFG.corridorLen + 20);   // south of the field, past the gate
+  if (p.kind === "arr" && p.state === "air" && overshoot && !p._downwind && !p._noOvershoot){
+    const cross = (p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux);
+    // fly a south offset leg below the field, then turn north to re-intercept from upwind
+    p.mode = "vector";
+    p.waypoint = { x: RW.gate.x + (-RW.uy)*Math.sign(cross || 1) * CFG.corridorLen*0.7, y: RW.threshold.y + CFG.patternOffset };
+    p.targetAlt = CFG.patternAlt;
+    p._downwind = true;
+    logEvent("leg", `${p.cs} flew past the field — extending downwind for another approach`);
+  }
+  // landed aircraft taxi/roll out on the runway then leave the board
+  if (p.state === "landing"){
+    p.x += Math.cos(RW.hdg) * p.spd * dt;
+    p.y += Math.sin(RW.hdg) * p.spd * dt;
+    p.alt = Math.max(0, p.alt - CFG.descentFpm*2*dt);
+    p.spd *= (1 - 0.5*dt);
+    if (Math.hypot(p.x-RW.x, p.y-RW.y) > RW.len*0.55 || p.spd < 30){
+      p.state = "clear"; p.clearT = 0;
+      logEvent("clr", `${p.cs} clear of the runway`);
+    }
+    return;
+  }
+  if (p.state === "clear"){
+    p.clearT += dt;
+    const exit = { x: RW.x + RW.ux*(-RW.len), y: RW.y + RW.uy*(-RW.len) };
+    const h = Math.atan2(exit.y - p.y, exit.x - p.x);
+    p.x += Math.cos(h)*40*dt; p.y += Math.sin(h)*40*dt;
+    if (p.clearT > 6){ p.dead = true; }
+  }
+}
+
+function onCourse(p){
+  // lateral offset from the corridor axis, and heading error vs the course.
+  // The tolerance is deliberately generous: a standard-rate turn cannot drain more than
+  // about 40 px of offset in the last few seconds before the gate (verified by tracing),
+  // so demanding near-zero offset made almost every genuine attempt an "off course"
+  // wave-off while the real failures are caught by the other checks.
+  const cross = Math.abs((p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux));
+  const hdgErr = Math.abs(angDiff(p.hdg, RW.hdg));
+  // The corridor is 300 px wide, so ±150 px of offset is still "inside the corridor";
+  // but at standard turn rate only ~40 px can be drained in the last seconds before the
+  // gate, so anything much past that cannot be recovered and is a genuinely unstable
+  // approach. 90 px keeps honest finals (which converge to ~55) while still rejecting
+  // the wide straddles (130+ px) that smoke Case 2 demonstrates.
+  return cross <= 90 && hdgErr < 0.35;
+}
+function spacingOk(p){
+  // nearest arrival ahead on the same corridor must be at least wakeMin away
+  for (const q of core.planes){
+    if (q === p || q.dead) continue;
+    if (q.kind !== "arr") { if (Math.hypot(q.x-p.x,q.y-p.y) < CFG.landGap) return false; continue; }
+    if (q.state === "landing" || q.state === "clear"){
+      if (Math.hypot(q.x-p.x,q.y-p.y) < CFG.landGap) return false; else continue;
+    }
+    const alongQ = alongGate(q);   // q short of the gate (positive), ahead of p on final...
+    if (alongQ > 0 && alongQ < Math.max(0, alongGate(p)) + (p.heavy ? CFG.wakeMin : CFG.wakeMin*0.85)) {
+      // ...and within wake-turbulence spacing: compare each one's distance to the gate line.
+      const myGapToGate = Math.max(0, alongGate(p));  // p is at or short of the gate here
+      if (myGapToGate - alongQ < (p.heavy ? CFG.wakeMin : CFG.wakeMin*0.85)) return false;
+    }
+  }
+  return true;
+}
+function judgeLanding(p){
+  const alt = p.alt;
+  const need = glideAltAt(0) - 260;      // small tolerance below the glide path at the gate
+  // A go-around is only fair if the aircraft was actually *trying* to land: it must be
+  // established on the final course, near the corridor, and at approach altitude.
+  const cross = Math.abs((p.x - RW.gate.x)*(-RW.uy) + (p.y - RW.gate.y)*(RW.ux));
+  const nearCorridor = alongGate(p) < CFG.corridorLen && cross < CFG.corridorLen * 0.6;
+  const atAlt = p.alt < CFG.glideAlt + 1400;
+  // Being over the field at approach altitude with a plausible track IS an attempt to
+  // land — judging only those keeps fly-overs from polluting the score, while an
+  // off-course attempt still gets the go-around it deserves.
+  const committed = nearCorridor && atAlt && Math.abs(angDiff(p.hdg, RW.hdg)) < 1.2;
+  if (!committed){
+    // not committed to the approach: fly over the field and continue in-tray traffic
+    logEvent("leg", `${p.cs} overflight — not established for landing`);
+    return;
+  }
+  if (!onCourse(p)){ goAround(p, "off course at the gate"); return; }
+  // A committed approach that is NOT stabilized — wide offset or a nose well off the
+  // course — must be waved off. The on-course test above only accepts the good cases;
+  // without this branch an unstabilized crossing fell through to the altitude checks and
+  // sometimes LANDED, and the aircraft that genuinely missed (cross 75+, heading error
+  // near the committed limit) then re-flew as a "not established" overflight instead of
+  // going around. This is what separates a scored approach from a lucky fly-through.
+  const wide = cross > CFG.corridorLen * 0.35 || Math.abs(angDiff(p.hdg, RW.hdg)) > 0.9;
+  if (wide){ goAround(p, "unstabilized at the gate"); return; }
+  if (alt < need){ goAround(p, "below glide path"); return; }
+  if (alt > CFG.glideAlt + 1400){ goAround(p, "too high at the gate"); return; }
+  if (!spacingOk(p)){ goAround(p, "spacing too close to traffic ahead"); return; }
+
+  // landed
+  p.state = "landing"; p.mode = "heading"; p.hdg = RW.hdg; p.alt = CFG.touchdownAlt + 200;
+  core.landed++;
+  const smooth = Math.max(0, 30 - Math.abs(p.spd - 170) * 0.15);
+  const pts = Math.round(CFG.scoreLand + smooth);
+  core.score += pts;
+  logEvent("land", `${p.cs} touchdown runway — ${pts} pts`);
+}
+function goAround(p, why){
+  p.goArounds++;
+  core.goArounds++;
+  core.score += CFG.scoreGoAround;
+  // push back upwind of the gate and climb for another pattern
+  const back = 90 + p.goArounds * 40;
+  p.x = RW.gate.x + RW.ux * back; p.y = RW.gate.y + RW.uy * back;
+  p.mode = "vector"; p.waypoint = { x: RW.corridorEnd.x, y: RW.corridorEnd.y };
+  // A go-around that happens while the flight is already NORTH of the gate (a failed
+  // intercept pass) must not teleport it further upwind — that put a2 at along +180..+370
+  // on every cycle and the next leg was another run off the top of the scope. Put it
+  // back south of the field instead, on a downwind entry: climb to pattern altitude, fly
+  // the out-leg east, and let the overshoot guard bring it through for a fresh approach.
+  if (back > CFG.corridorLen){
+    // The downwind entry must sit on the SIDE of the field, not ahead of it along the
+    // course: (-uy,-ux) is the runway direction, so that placement put the flight at
+    // along −150 (SOUTH of the gate, past the threshold) while commanding an eastbound
+    // "outbound downwind" — the very next frames re-triggered the overshoot guard and
+    // the whole loop restarted from a new side each cycle. Perpendicular to the course
+    // is where a downwind entry belongs: abeam the threshold, 150 px off the axis.
+    const side = p.x >= RW.gate.x ? 1 : -1;   // keep it on the side it was passing
+    p.x = RW.gate.x + (-RW.uy) * side * 150;               // beside the field, off the axis
+    p.y = RW.gate.y + RW.uy * 150;                          // abeam the threshold
+    p.hdg = RW.hdg + (side > 0 ? -Math.PI/2 : Math.PI/2);   // outbound downwind track
+    p._downwind = true; p._noOvershoot = false;
+    p.targetAlt = CFG.patternAlt;
+    p.waypoint = { x: p.x + (-RW.uy)*side*300, y: p.y };
+  } else {
+    p.targetAlt = Math.min(CFG.patternAlt, glideAltAt(back));
+  }
+  // repositioning crosses the gate line — re-arm the crossing detector at the NEW position
+  p._along = alongGate(p);
+  logEvent("go", `${p.cs} go-around — ${why}`);
+}
+
+// ---------- separation monitor ----------
+function separationCheck(dt){
+  const ps = core.planes.filter(p => (p.kind === "arr" && p.state === "air") || (p.kind === "dep" && p.phase === "climb"));
+  for (const p of ps) p._conflict = false;
+  for (let i=0;i<ps.length;i++) for (let j=i+1;j<ps.length;j++){
+    const a = ps[i], b = ps[j];
+    if (Math.abs(a.alt - b.alt) > 1200) continue;   // vertical separation resolves it
+    const d = Math.hypot(a.x-b.x, a.y-b.y);
+    if (d < CFG.sepMin){ a._conflict = b._conflict = true; }
+  }
+  for (const p of ps){
+    if (p._conflict){
+      // an established, spaced arrival on final is not counted as a separation hazard
+      const onFinal = p.mode === "approach" ||
+        (((RW.gate.x - p.x)*RW.ux + (RW.gate.y - p.y)*RW.uy) < CFG.corridorLen && onCourse(p));
+      if (onFinal){ p.conflictT = 0; p._warned = false; continue; }
+      p.conflictT += dt;
+      if (!p._warned){ p._warned = true; core.conflicts++; logEvent("tcas", `TRAFFIC TRAFFIC — ${p.cs} below minimum separation`); }
+      if (p.conflictT >= CFG.conflictGrace && !p._struck){
+        p._struck = true; strike(CFG.scoreConflictStrike, `loss of separation with ${p.cs}`);
+      }
+    } else {
+      p.conflictT = Math.max(0, p.conflictT - dt*0.5);
+      if (p.conflictT <= 0) p._warned = false;
+    }
+  }
+}
+
+function strike(pts, why){
+  core.strikes++;
+  core.score += pts;
+  logEvent("strike", `STRIKE ${core.strikes}/${CFG.strikesMax} — ${why}`);
+  if (core.strikes >= CFG.strikesMax) endShift("THREE STRIKES LOGGED");
+}
+
+function fuelCheck(dt){
+  for (const p of core.planes){
+    if (p.dead || p.state !== "air") continue;
+    p.fuel -= 0; // burn handled in flyStep; here only warnings/crash
+    if (p.fuel < CFG.fuelReserve && !p._minfuel){ p._minfuel = true; logEvent("fuel", `${p.cs} declaring minimum fuel`); }
+    if (p.fuel <= 0){
+      p.dead = true;
+      logEvent("crash", `${p.cs} flameout — out of fuel near the sector`);
+      strike(CFG.scoreFuelStrike, `${p.cs} ran dry on fuel`);
+    }
+  }
+}
+
+// ---------- pacing ----------
+function difficulty(){
+  const t = core.time;
+  return clamp(t / CFG.rampSeconds, 0, 1);
+}
+CORE.difficulty = difficulty;
+function spawnInterval(){ return lerp(CFG.spawnEveryStart, CFG.spawnEveryMin, difficulty()); }
+
+// ---------- main step ----------
+CORE.step = function(dt){
+  if (!core.running || core.paused || core.over) return;
+  core.time += dt;
+
+  core.spawnTimer -= dt;
+  if (core.spawnTimer <= 0 && core.planes.filter(p=>p.kind==="arr"&&!p.dead).length < 12){
+    CORE.spawnArrival();
+    core.spawnTimer = spawnInterval() * (0.75 + Math.random()*0.5);
+  }
+  core.depTimer -= dt;
+  if (core.depTimer <= 0 && !core.planes.some(p => p.kind==="dep" && (p.phase==="roll"))){
+    // don't launch into traffic on the corridor right now
+    const busy = core.planes.some(p => p.kind === "arr" && p.state === "air" && distShortOfGate(p) < 150);
+    if (!busy) CORE.spawnDeparture();
+    core.depTimer = CFG.depEvery * (0.8 + Math.random()*0.4);
+  }
+
+  for (const p of core.planes){
+    if (p.dead) continue;
+    if (p.kind === "dep") depStep(p, dt); else arrStep(p, dt);
+    // trail for the renderer
+    p.trailT += dt;
+    if (p.trailT > 0.25){ p.trailT = 0; p.trail.push({x:p.x,y:p.y}); if (p.trail.length > 40) p.trail.shift(); }
+  }
+  separationCheck(dt);
+  fuelCheck(dt);
+
+  core.planes = core.planes.filter(p => !p.dead && inBounds(p));
+  if (core.score > core.best) core.best = core.score;
+  if (core.training) trainStep(dt);
+};
+
+// Training objectives are read from the SAME state the game logic wrote this frame,
+// so a "success" can only be claimed by something that really happened on the scope.
+function trainStep(dt){
+  const tr = core.train; if (!tr) return;
+  tr.t += dt;
+
+  if (tr.doneAt == null){
+    const a1 = byId(tr.a1), a2 = byId(tr.a2);
+
+    // 1: the player put a controller vector on the first arrival. Once they have taken
+    // over, restore the normal overshoot safety net for both lesson aircraft.
+    if (!tr.obj.vector && a1 && a1.mode === "vector" && !a1._downwind){
+      trainDone("vector");
+      const b1 = byId(tr.a1), b2 = byId(tr.a2);
+      if (b1) b1._noOvershoot = false; if (b2) b2._noOvershoot = false;
+    }
+    // 2: cleared for the approach and flying it (approach mode, not a downwind re-fly).
+    if (!tr.obj.approach && a1 && a1.mode === "approach") trainDone("approach");
+    // 3: first arrival actually landed.
+    if (!tr.obj.land1 && core.landed >= 1) trainDone("land1");
+    // 4: spacing practised — either a deliberate speed change of ≥10 kt on the trailing
+    // aircraft while both were airborne, or a go-around for spacing (also a lesson). The
+    // baseline is captured lazily HERE, at the moment this step becomes active: a speed
+    // set before that was not "spacing for the second landing", and any gesture made
+    // after it counts. Re-capturing only when land1 completes means an early wheel-drag
+    // is absorbed into the baseline instead of being mistaken for the lesson.
+    if (!tr.obj.space && a2 && tr.obj.land1){
+      if (a2._tSpdSeen == null) a2._tSpdSeen = a2.targetSpd;
+      if (Math.abs(a2.targetSpd - a2._tSpdSeen) >= 10) trainDone("space");
+      else if (a2.goArounds > 0 && core.events.some(e => e.kind==="go" && e.text.includes(a2.cs) && e.text.includes("spacing"))) trainDone("space");
+    }
+    // 5: second arrival landed.
+    if (!tr.obj.land2 && core.landed >= 2) trainDone("land2");
+    // 6: the departure rolled and left the ground.
+    if (!tr.obj.dep && tr.dep != null){ const d = byId(tr.dep); if (d && d.phase !== "roll") trainDone("dep"); }
+
+    // failure: an arrival can no longer be recovered — restart offered in the hint.
+    if (!tr.obj.land2 && core.landed < 2){
+      const alive = core.planes.filter(p=>p.kind==="arr"&&!p.dead).length;
+      const lost = !byId(tr.a1) || !byId(tr.a2);
+      if (alive === 0 || lost) tr.failed = true;
+    }
+
+    // all objectives met: finish the lesson after a short beat so the last event shows.
+    const o = tr.obj;
+    if (o.vector && o.approach && o.land1 && o.space && o.land2 && o.dep){
+      tr.doneAt = tr.t;
+    }
+  } else if (tr.t - tr.doneAt > 1.5){
+    core.over = true; core.running = false; core.endReason = "TRAINING COMPLETE";
+  }
+
+  tr.hintTimer += dt;
+  if (tr.hintTimer > 0.4){ tr.hintTimer = 0; CORE.hint = trainHint(); }
+}
+function inBounds(p){
+  // generous margin: airborne traffic that wanders off the painted scope is vectored
+  // back by the overshoot guard; only truly far-away or cleared aircraft despawn.
+  const m = p.kind === "arr" && p.state === "air" ? 320 : 90;
+  return p.x > -m && p.x < CFG.W+m && p.y > -m && p.y < CFG.H+m;
+}
+
+CORE.reset = function(){
+  Object.assign(core, {
+    running:false, paused:false, over:false, time:0, score:0, landed:0, goArounds:0,
+    conflicts:0, strikes:0, planes:[], events:[], spawnTimer:4, depTimer:6, selected:null,
+    training:false, train:null, hint:null,
+  });
+  idSeq = 1;
+};
+CORE.begin = function(){ core.running = true; logEvent("open", "position taken — radar contact"); };
+function endShift(reason){
+  core.over = true; core.running = false; core.endReason = reason;
+}
+CORE.endReason = null;
+CORE.CFG = CFG; CORE.RW = RW; CORE.glideAltAt = glideAltAt;
+CORE.rank = function(score){
+  if (score >= 2000) return "MASTER CONTROLLER";
+  if (score >= 1400) return "SENIOR APPROACH";
+  if (score >= 900)  return "CERTIFIED";
+  if (score >= 500)  return "DEVELOPING";
+  if (score >= 150)  return "TRAINEE";
+  return "STILL IN GROUND SCHOOL";
+};
+
+window.SECTOR_SWEEP = CORE;
+CORE.glideAltAt = glideAltAt;
+globalThis.SECTOR_CORE = { ROUTES_OUT };
+})();
+
+/* =====================================================================
+   VIEW — CRT radar renderer + HUD wiring.
+   ===================================================================== */
+(() => {
+const S = window.SECTOR_SWEEP, CFG = S.CFG, RW = S.RW;
+const ROUTES_OUT = globalThis.SECTOR_CORE.ROUTES_OUT;
+const $ = id => document.getElementById(id);
+const cv = $("scope"), ctx = cv.getContext("2d");
+const stage = $("stage");
+let view = { w:0, h:0, s:1, ox:0, oy:0, dpr:1 };
+
+function resize(){
+  const r = stage.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+  view.w = r.width; view.h = r.height; view.dpr = dpr;
+  // fit the virtual scope with letterbox margins
+  const s = Math.min(r.width / CFG.W, r.height / CFG.H);
+  view.s = s;
+  view.ox = (r.width - CFG.W*s)/2;
+  view.oy = (r.height - CFG.H*s)/2;
+}
+window.addEventListener("resize", resize);
+
+const toScreen = p => ({ x: view.ox + p.x*view.s, y: view.oy + p.y*view.s });
+const fromScreen = (mx,my) => ({ x:(mx-view.ox)/view.s, y:(my-view.oy)/view.s });
+
+// ---------- colour palette for the canvas ----------
+const C = {
+  bg:"#020a05", grid:"#0c2b19", ring:"#123c24", sweepA:"rgba(90,255,160,0.10)",
+  p1:"#7dffb2", p2:"#3fbf76", p3:"#1c6b40", dim:"#154b2c",
+  amber:"#ffc24a", red:"#ff5f56", cyan:"#7ce8ff", dep:"#ffd27a",
+};
+
+let sweepAng = 0, lastSweep = performance.now();
+
+function drawScope(t, dt){
+  const dpr = view.dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,view.w,view.h);
+  // scope body
+  ctx.fillStyle = C.bg; ctx.fillRect(0,0,view.w,view.h);
+  const cx = view.ox + CFG.W/2*view.s, cy = view.oy + CFG.H/2*view.s;
+  const R = Math.max(view.w, view.h);
+
+  // range rings + bearing spokes (radar furniture)
+  ctx.save();
+  ctx.strokeStyle = C.ring; ctx.lineWidth = 1;
+  for (let i=1;i<=4;i++){
+    ctx.beginPath(); ctx.arc(cx, cy, (R/4.6)*0.28*i, 0, Math.PI*2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = C.grid;
+  for (let a=0;a<360;a+=30){
+    const r = a*Math.PI/180;
+    ctx.beginPath(); ctx.moveTo(cx,cy);
+    ctx.lineTo(cx+Math.cos(r)*R, cy+Math.sin(r)*R); ctx.stroke();
+  }
+  // range-unit labels
+  ctx.fillStyle = C.dim; ctx.font = "9px monospace";
+  for (let i=1;i<=4;i++) ctx.fillText((i*10)+"", cx + (R/4.6)*0.28*i + 3, cy - 3);
+  ctx.restore();
+
+  // rotating sweep with afterglow
+  sweepAng += dt * 1.05;
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(cx,cy);
+  ctx.arc(cx, cy, R, sweepAng - 0.75, sweepAng);
+  ctx.closePath();
+  const g = ctx.createRadialGradient(cx,cy,0,cx,cy,R);
+  g.addColorStop(0,"rgba(120,255,170,0.16)"); g.addColorStop(1,"rgba(120,255,170,0.0)");
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = "rgba(140,255,180,0.35)"; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(cx,cy);
+  ctx.lineTo(cx+Math.cos(sweepAng)*R, cy+Math.sin(sweepAng)*R); ctx.stroke();
+  ctx.restore();
+
+  drawRunwayAndCorridor();
+  drawDepartureTracks();
+  drawSpacingAids();
+  drawPlanes(t);
+  drawPredictedConflicts();
+  drawCursorGhost();
+}
+
+// ---------- visual reasoning aids ----------
+function drawSpacingAids(){
+  const st = S.state;
+  // Gate spacing ring: the landing minimum as a real distance. Any arrival crossing the
+  // gate inside this circle while another is still on/short of the runway gets waved off
+  // for spacing — so "keep the next one outside the ring" is now something you can see.
+  const g = toScreen(RW.gate);
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,194,74,0.35)"; ctx.lineWidth = 1; ctx.setLineDash([2,5]);
+  ctx.beginPath(); ctx.arc(g.x, g.y, CFG.landGap*view.s, 0, Math.PI*2); ctx.stroke();
+  ctx.restore();
+
+  // Predicted close approaches: extrapolate both flights along their current headings.
+  const preds = (S.predict && st.running && !st.over) ? S.predict() : [];
+  for (const pr of preds){
+    const A = S.byId(pr.a), B = S.byId(pr.b);
+    if (!A || !B || A.dead || B.dead) continue;
+    // the predicted closest points, drawn as ghost ticks joined by a line
+    const ax = A.x + Math.cos(A.hdg)*A.spd*pr.t, ay = A.y + Math.sin(A.hdg)*A.spd*pr.t;
+    const bx = B.x + Math.cos(B.hdg)*B.spd*pr.t, by = B.y + Math.sin(B.hdg)*B.spd*pr.t;
+    const P = toScreen({x:ax,y:ay}), Q = toScreen({x:bx,y:by});
+    const urgent = pr.d < CFG.sepMin;
+    ctx.save();
+    ctx.strokeStyle = urgent ? "rgba(255,95,86,0.75)" : "rgba(255,194,74,0.5)";
+    ctx.lineWidth = 1; ctx.setLineDash([4,3]);
+    ctx.beginPath(); ctx.moveTo(P.x,P.y); ctx.lineTo(Q.x,Q.y); ctx.stroke();
+    ctx.setLineDash([]);
+    for (const R of [P,Q]){ ctx.beginPath(); ctx.arc(R.x,R.y,3,0,Math.PI*2); ctx.stroke(); }
+    const mx = (P.x+Q.x)/2, my = (P.y+Q.y)/2;
+    ctx.fillStyle = urgent ? "rgba(255,95,86,.9)" : "rgba(255,194,74,.8)";
+    ctx.font = "9px monospace";
+    ctx.fillText("CPA " + Math.max(0,Math.round(pr.t)) + "s", mx+4, my-3);
+    ctx.restore();
+  }
+}
+
+function line(a,b,color,width,dash){
+  const A = toScreen(a), B = toScreen(b);
+  ctx.save(); ctx.strokeStyle=color; ctx.lineWidth=width||1;
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(A.x,A.y); ctx.lineTo(B.x,B.y); ctx.stroke(); ctx.restore();
+}
+
+function drawRunwayAndCorridor(){
+  const thr = toScreen(RW.threshold), far = toScreen({x:RW.x + RW.ux*RW.len, y:RW.y + RW.uy*RW.len});
+  // corridor (final approach course)
+  line(RW.threshold, RW.corridorEnd, "rgba(90,240,150,0.30)", 1, [6,6]);
+  // corridor side limits: a faint painted band, so "on the final" is a place you can see
+  const px = -RW.uy, py = RW.ux;   // perpendicular
+  ctx.save();
+  const A0 = toScreen({x:RW.threshold.x+px*90,y:RW.threshold.y+py*90});
+  const A1 = toScreen({x:RW.threshold.x-px*90,y:RW.threshold.y-py*90});
+  const B0 = toScreen({x:RW.corridorEnd.x+px*90,y:RW.corridorEnd.y+py*90});
+  const B1 = toScreen({x:RW.corridorEnd.x-px*90,y:RW.corridorEnd.y-py*90});
+  ctx.fillStyle = "rgba(90,240,150,0.05)";
+  ctx.beginPath(); ctx.moveTo(A0.x,A0.y); ctx.lineTo(A1.x,A1.y); ctx.lineTo(B1.x,B1.y); ctx.lineTo(B0.x,B0.y);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  for (const sgn of [-1,1]){
+    const w = 90*sgn;
+    line({x:RW.threshold.x+px*w,y:RW.threshold.y+py*w}, {x:RW.corridorEnd.x+px*w,y:RW.corridorEnd.y+py*w}, "rgba(90,240,150,0.16)", 1, [2,6]);
+    const w2 = 14*sgn;
+    line({x:RW.threshold.x+px*w2,y:RW.threshold.y+py*w2}, {x:RW.corridorEnd.x+px*w2,y:RW.corridorEnd.y+py*w2}, "rgba(90,240,150,0.13)", 1);
+  }
+  // runway body
+  ctx.save();
+  const A = thr, B = far;
+  ctx.strokeStyle = C.p2; ctx.lineWidth = Math.max(2, 5*view.s);
+  ctx.beginPath(); ctx.moveTo(A.x,A.y); ctx.lineTo(B.x,B.y); ctx.stroke();
+  ctx.fillStyle = C.p1; ctx.font = "10px monospace";
+  const mid = toScreen({x:RW.x,y:RW.y});
+  ctx.fillText("RWY 18C", mid.x + 10, mid.y);
+  ctx.restore();
+  // gate marker
+  const g = toScreen(RW.gate);
+  ctx.save();
+  ctx.strokeStyle = C.amber; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(g.x,g.y,7,0,Math.PI*2); ctx.stroke();
+  ctx.fillStyle = "rgba(255,194,74,.8)"; ctx.font="9px monospace";
+  ctx.fillText("GATE", g.x+10, g.y+3);
+  ctx.restore();
+}
+
+function drawDepartureTracks(){
+  // published yellow departure tracks out of the runway end
+  const start = { x: RW.x + RW.ux*(RW.len/2), y: RW.y + RW.uy*(RW.len/2) };
+  for (const r of ROUTES_OUT){
+    const fx = RW.x + Math.cos(r.hdg)*r.dist, fy = RW.y + Math.sin(r.hdg)*r.dist;
+    line(start, {x:fx,y:fy}, "rgba(255,210,122,0.16)", 1, [3,7]);
+    const F = toScreen({x:fx,y:fy});
+    ctx.save(); ctx.fillStyle="rgba(255,210,122,.4)"; ctx.font="9px monospace";
+    ctx.fillText(r.name, F.x+4, F.y-3); ctx.restore();
+  }
+}
+
+function leaderLen(p){ return p.kind === "dep" ? 26 : 30; }
+
+function drawPlanes(t){
+  const st = S.state;
+  for (const p of st.planes){
+    if (p.dead) continue;
+    const P = toScreen(p);
+    if (p.trail.length > 1){
+      ctx.save(); ctx.strokeStyle = "rgba(60,200,120,0.18)"; ctx.lineWidth=1;
+      ctx.beginPath();
+      p.trail.forEach((q,i)=>{ const Q = toScreen(q); i?ctx.lineTo(Q.x,Q.y):ctx.moveTo(Q.x,Q.y); });
+      ctx.lineTo(P.x,P.y); ctx.stroke(); ctx.restore();
+    }
+    const conflict = p._conflict;
+    const sel = st.selected === p.id;
+    let col = p.kind === "dep" ? C.dep : (p.state==="landing"||p.state==="clear") ? C.p3 : C.p1;
+    if (conflict) col = (Math.floor(t*6)%2) ? C.red : col;
+    if (p._minfuel && p.fuel < CFG.fuelReserve) col = (Math.floor(t*3)%2) ? C.amber : col;
+
+    // leader line along heading
+    const L = leaderLen(p);
+    const ex = P.x + Math.cos(p.hdg)*L, ey = P.y + Math.sin(p.hdg)*L;
+    ctx.save(); ctx.strokeStyle = col; ctx.globalAlpha=.75; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(P.x,P.y); ctx.lineTo(ex,ey); ctx.stroke();
+    // target leg if vectored
+    if (p.mode === "vector" && p.waypoint){
+      const Wp = toScreen(p.waypoint);
+      ctx.setLineDash([3,4]); ctx.globalAlpha=.5;
+      ctx.beginPath(); ctx.moveTo(P.x,P.y); ctx.lineTo(Wp.x,Wp.y); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha=.8;
+      ctx.beginPath(); ctx.arc(Wp.x,Wp.y,4,0,Math.PI*2); ctx.stroke();
+    }
+    if (p.mode === "hold" && p.holdFix){
+      const H = toScreen(p.holdFix);
+      ctx.globalAlpha=.5; ctx.beginPath(); ctx.arc(H.x,H.y,46*view.s,0,Math.PI*2); ctx.stroke();
+    }
+    ctx.restore();
+
+    // the blip: a small aircraft glyph (chevron) instead of a plain dot
+    ctx.save();
+    ctx.translate(P.x,P.y); ctx.rotate(p.hdg);
+    ctx.fillStyle = col;
+    const s = 5.2;
+    ctx.beginPath(); ctx.moveTo(s*1.4,0); ctx.lineTo(-s,s*0.9); ctx.lineTo(-s*0.3,0); ctx.lineTo(-s,-s*0.9);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+
+    if (sel){
+      ctx.save(); ctx.strokeStyle = C.cyan; ctx.lineWidth=1.2;
+      ctx.beginPath(); ctx.arc(P.x,P.y,13,0,Math.PI*2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(P.x-18,P.y); ctx.lineTo(P.x-14,P.y);
+      ctx.moveTo(P.x+14,P.y); ctx.lineTo(P.x+18,P.y);
+      ctx.moveTo(P.x,P.y-18); ctx.lineTo(P.x,P.y-14);
+      ctx.moveTo(P.x,P.y+14); ctx.lineTo(P.x,P.y+18); ctx.stroke(); ctx.restore();
+    }
+
+    // data block
+    const bx = ex + 4, by = ey - 2;
+    ctx.save();
+    ctx.font = "10px monospace"; ctx.fillStyle = col; ctx.globalAlpha = sel ? 1 : .92;
+    const altTxt = p.state==="landing"||p.state==="clear" ? "GND" : String(Math.round(p.alt/100)).padStart(3,"0");
+    ctx.fillText(p.cs, bx, by);
+    ctx.fillText(altTxt + " " + Math.round(p.spd), bx, by+11);
+    const fl = p.fuel / CFG.fuelStart;
+    ctx.fillStyle = fl < .25 ? C.red : fl < .45 ? C.amber : C.p3;
+    ctx.fillRect(bx, by+15, 26, 2.5);
+    ctx.fillStyle = col; ctx.globalAlpha=.5;
+    ctx.fillRect(bx, by+15, 26*clamp(fl,0,1), 2.5);
+    ctx.restore();
+  }
+}
+
+let ghost = null;
+function drawCursorGhost(){
+  if (!ghost) return;
+  const G = toScreen(ghost);
+  ctx.save(); ctx.strokeStyle="rgba(140,255,180,.35)"; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.arc(G.x,G.y,6,0,Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(G.x-10,G.y); ctx.lineTo(G.x+10,G.y);
+  ctx.moveTo(G.x,G.y-10); ctx.lineTo(G.x,G.y+10); ctx.stroke(); ctx.restore();
+}
+
+/* ---------- HUD panels (DOM) ---------- */
+const fmtTime = s => String(Math.floor(s/60)).padStart(2,"0") + ":" + String(Math.floor(s%60)).padStart(2,"0");
+function hud(){
+  const st = S.state;
+  $("uiClock").textContent = fmtTime(st.time);
+  $("uiScore").textContent = st.score;
+  $("uiLanded").textContent = st.landed;
+  $("uiGo").textContent = st.goArounds;
+  $("uiConflict").textContent = st.conflicts;
+  $("wrapConflict").className = "stat" + (st.conflicts ? " caution" : "");
+  $("uiStrikes").textContent = st.strikes + "/" + CFG.strikesMax;
+  $("wrapStrikes").className = "stat" + (st.strikes >= 2 ? " critical blink" : st.strikes ? " caution" : "");
+  $("uiSepPx").textContent = CFG.sepMin;
+
+  // flight strips
+  const live = st.planes.filter(p => !p.dead);
+  $("uiCount").textContent = live.length ? `(${live.length})` : "";
+  const stripBox = $("uiStrips");
+  if (!live.length){ stripBox.innerHTML = '<div class="empty">— no traffic —</div>'; }
+  else {
+    stripBox.innerHTML = live.map(p => {
+      const cls = [p.kind==="dep"?"dep":"", st.selected===p.id?"sel":"",
+        p._conflict?"bad": (p._minfuel||p.goArounds)?"warn":""].join(" ").trim();
+      const status = p.kind==="dep" ? (p.phase==="roll"?"LINE UP":"DEP "+p.route.name)
+        : p.state==="landing" ? "LANDING" : p.state==="clear" ? "CLEAR"
+        : p.mode==="approach" ? "ESTABLISHED" : p.mode==="hold" ? "HOLDING"
+        : p.goArounds ? "GO-AROUND "+p.goArounds : "VECTOR";
+      return `<div class="strip ${cls}" data-id="${p.id}">
+        <span class="cs">${p.cs}</span>
+        <span class="alt">${p.state==="air"&&p.kind==="arr"?("FL"+String(Math.round(p.alt/100)).padStart(3,"0")):(p.kind==="dep"?"GND/CLB":"")}</span>
+        <span class="hdg">HDG ${hdgTxt(p.hdg)} ${Math.round(p.spd)}kt</span>
+        <span class="st">${status}</span></div>`;
+    }).join("");
+  }
+
+  // selected detail
+  const sel = st.selected != null ? S.byId(st.selected) : null;
+  const det = $("uiDetail");
+  if (!sel || sel.dead){ det.className = "detail empty"; det.textContent = "— none selected —"; }
+  else {
+    det.className = "";
+    const dGate = Math.max(0, ((S.RW.gate.x - sel.x)*S.RW.ux + (S.RW.gate.y - sel.y)*S.RW.uy));
+    det.innerHTML = `<div class="strip sel" style="cursor:default">
+      <span class="cs">${sel.cs}${sel.heavy?" (H)":""}</span><span class="alt"></span>
+      <span class="hdg"></span><span class="st">${Math.round(sel.fuel)}s FUEL</span></div>
+      <div class="help">
+        <div><span class="k">speed</span>${Math.round(sel.spd)} kt (cmd ${Math.round(sel.targetSpd)}) — limits ${CFG.vMin}–${CFG.vMax}</div>
+        <div><span class="k">altitude</span>${Math.round(sel.alt)} ft · cmd ${Math.round(sel.targetAlt)}</div>
+        <div><span class="k">to gate</span>${Math.round(dGate)} nm-equivalent</div>
+        <div><span class="k">glide path</span>${sel.kind==="arr"?("need ≥ "+Math.round(S.glideAltAt(dGate))+" ft"):"departure"}</div>
+        <div><span class="k">mode</span>${sel.mode}${sel.route?" via "+sel.route.name:""}</div>
+      </div>`;
+  }
+
+  // event log (newest first)
+  const ev = S.logEvents().slice(-14).reverse();
+  $("uiLog").innerHTML = ev.length ? ev.map(e => {
+    const col = e.kind==="strike"||e.kind==="crash"||e.kind==="tcas" ? "var(--red)"
+      : e.kind==="go"||e.kind==="fuel" ? "var(--amber)"
+      : e.kind==="land" ? "var(--p1)" : "";
+    return `<div style="color:${col||'inherit'}">${fmtTime(e.t)}  ${escapeHtml(e.text)}</div>`;
+  }).join("") : '<div class="empty">— quiet —</div>';
+
+  // coach band: the training lesson's current instruction (hidden in free play)
+  const hint = S.hint || null;
+  if (coach){
+    if (hint && S.state.training){
+      coach.className = "show" + (hint.done ? " done" : "");
+      coach.innerHTML = escapeHtml(hint.text);
+    } else {
+      coach.className = "";
+    }
+  }
+}
+function hdgTxt(h){ let d = Math.round((-h*180/Math.PI + 90) % 360); if (d<0) d+=360; return String(d).padStart(3,"0"); }
+function escapeHtml(s){ return s.replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c])); }
+
+/* ---------- input ---------- */
+let dragging = false, dragFrom = null, lastMouse = null;
+cv.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  lastMouse = {mx,my};
+  ghost = fromScreen(mx,my);
+  if (dragging && S.state.selected != null){
+    const dy = dragFrom.y - my;
+    if (Math.abs(dy) > 6){ S.nudgeSpeed(S.state.selected, dy > 0 ? 5 : -5); dragFrom = {x:mx,y:my}; }
+  }
+});
+cv.addEventListener("mouseleave", () => { ghost = null; });
+cv.addEventListener("mousedown", e => { dragging = true; dragFrom = {x:e.clientX - cv.getBoundingClientRect().left, y:e.clientY - cv.getBoundingClientRect().top}; });
+window.addEventListener("mouseup", () => { dragging = false; });
+
+cv.addEventListener("click", e => {
+  const st = S.state;
+  if (!st.running || st.over) return;
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const w = fromScreen(mx,my);
+  // select the nearest blip within a grab radius
+  let best = null, bd = 18;
+  for (const p of st.planes){
+    if (p.dead) continue;
+    const P = toScreen(p);
+    const d = Math.hypot(P.x-mx, P.y-my);
+    if (d < bd){ bd = d; best = p; }
+  }
+  if (best){ S.select(best.id); return; }
+  if (st.selected != null){ S.vectorTo(st.selected, w.x, w.y); }
+});
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (S.state.selected == null) return;
+  S.nudgeSpeed(S.state.selected, e.deltaY > 0 ? -5 : 5);
+}, { passive:false });
+
+window.addEventListener("keydown", e => {
+  const st = S.state;
+  if (e.key === "Escape"){ S.deselect(); return; }
+  if (e.key === " "){ e.preventDefault(); togglePause(); return; }
+  if (e.key.toLowerCase() === "n"){ newShift(); return; }
+  if (!st.running || st.over) return;
+  const id = st.selected;
+  if (e.key === "Tab"){
+    e.preventDefault();
+    const arr = st.planes.filter(p => !p.dead && p.kind==="arr" && p.state==="air");
+    if (!arr.length) return;
+    const i = arr.findIndex(p => p.id === id);
+    S.select(arr[(i+1+arr.length) % arr.length].id);
+    return;
+  }
+  if (id == null) return;
+  const k = e.key.toLowerCase();
+  if (k === "s") S.nudgeSpeed(id, -10);
+  else if (k === "f") S.setSpeed(id, CFG.vMax);
+  else if (k === "h") S.hold(id);
+  else if (k === "a") S.resumeDirect(id);
+  else if (k === "g") S.clearApproach(id);
+});
+
+/* ---------- buttons / overlays ---------- */
+const ovStart = $("ovStart"), ovEnd = $("ovEnd"), ovHelp = $("ovHelp");
+const coach = $("coach");
+function startShift(){
+  ovStart.classList.remove("show"); ovEnd.classList.remove("show");
+  if (coach){ coach.className = ""; }
+  S.reset(); S.begin();
+}
+function startTrainingShift(){
+  ovStart.classList.remove("show"); ovEnd.classList.remove("show");
+  S.startTraining();
+}
+function newShift(){ startShift(); }
+function togglePause(){
+  if (!S.state.running || S.state.over) return;
+  S.state.paused = !S.state.paused;
+  $("btnPause").textContent = S.state.paused ? "RESUME" : "PAUSE";
+  $("btnPause").classList.toggle("on", S.state.paused);
+}
+$("btnStart").addEventListener("click", startShift);
+$("btnTrainStart").addEventListener("click", startTrainingShift);
+$("btnAgain").addEventListener("click", () => {
+  if (S.state.training) startTrainingShift(); else startShift();
+});
+$("btnRestart").addEventListener("click", newShift);
+$("btnPause").addEventListener("click", togglePause);
+$("btnTrain").addEventListener("click", startTrainingShift);
+$("btnHelp").addEventListener("click", () => { if (S.state.running) S.state.paused = true; ovHelp.classList.add("show"); });
+$("btnHelpClose").addEventListener("click", () => { ovHelp.classList.remove("show"); if (S.state.running) S.state.paused = false; });
+
+let bestStored = 0;
+try { bestStored = Number(localStorage.getItem("sector-sweep-best") || 0); } catch(e){}
+$("btnSound").addEventListener("click", () => { audioOn = !audioOn; $("btnSound").textContent = audioOn ? "AUDIO ON" : "AUDIO OFF"; $("btnSound").classList.toggle("on", audioOn); });
+
+/* ---------- audio (tiny WebAudio blips) ---------- */
+let audioOn = true, actx = null;
+function beep(kind){
+  if (!audioOn) return;
+  try{
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    const f = kind==="land" ? 880 : kind==="go" ? 300 : kind==="strike" ? 160 : 520;
+    o.type = "square"; o.frequency.value = f;
+    g.gain.value = 0.045;
+    o.connect(g); g.connect(actx.destination);
+    o.start();
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + (kind==="strike"?0.35:0.12));
+    o.stop(actx.currentTime + 0.4);
+  }catch(e){}
+}
+
+/* ---------- main loop ---------- */
+let last = performance.now(), hudT = 0;
+function frame(now){
+  const dt = Math.min(0.05, (now - last)/1000);
+  last = now;
+  const before = { landed:S.state.landed, go:S.state.goArounds, strikes:S.state.strikes };
+  S.step(dt);
+  const st = S.state;
+  if (st.landed > before.landed) beep("land");
+  if (st.goArounds > before.go) beep("go");
+  if (st.strikes > before.strikes) beep("strike");
+  drawScope(now/1000, dt);
+  hudT += dt;
+  if (hudT > 0.12){ hudT = 0; hud(); }
+  if (st.over && !ovEnd.classList.contains("show")) showEnd();
+  requestAnimationFrame(frame);
+}
+function showEnd(){
+  const st = S.state;
+  bestStored = Math.max(bestStored, st.score);
+  try { localStorage.setItem("sector-sweep-best", String(bestStored)); } catch(e){}
+  const training = !!st.training;
+  $("endTitle").textContent = training ? "LESSON COMPLETE" : "SHIFT OVER";
+  $("endReason").textContent = st.endReason || "END OF SHIFT";
+  $("endScore").textContent = st.score;
+  $("endLanded").textContent = st.landed;
+  $("endBest").textContent = bestStored;
+  $("endClock").textContent = fmtTime(st.time);
+  $("endRank").textContent = training
+    ? "NOW TAKE THE POSITION FOR REAL — PRESS N OR NEW SHIFT"
+    : S.rank(st.score);
+  if (coach) coach.className = "";
+  ovEnd.classList.add("show");
+}
+
+resize();
+requestAnimationFrame(frame);
+window.__SECTOR_VIEW__ = { resize, hud };
+})();
+</script>
+</body>
+</html>
