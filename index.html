@@ -1525,6 +1525,10 @@ globalThis.SECTOR_CORE = { ROUTES_OUT };
 (() => {
 const S = window.SECTOR_SWEEP, CFG = S.CFG, RW = S.RW;
 const ROUTES_OUT = globalThis.SECTOR_CORE.ROUTES_OUT;
+// the fuel-bar width clamp below runs in the VIEW IIFE; CORE's clamp lives in the
+// other closure and is not visible here — a bare call threw at runtime (the browser
+// crash) and killed every frame after the first aircraft got low on fuel.
+const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
 const $ = id => document.getElementById(id);
 const cv = $("scope"), ctx = cv.getContext("2d");
 const stage = $("stage");
@@ -1616,7 +1620,9 @@ function drawSpacingAids(){
   ctx.strokeStyle = "rgba(255,194,74,0.35)"; ctx.lineWidth = 1; ctx.setLineDash([2,5]);
   ctx.beginPath(); ctx.arc(g.x, g.y, CFG.landGap*view.s, 0, Math.PI*2); ctx.stroke();
   ctx.restore();
-
+}
+function drawPredictedConflicts(){
+  const st = S.state;
   // Predicted close approaches: extrapolate both flights along their current headings.
   const preds = (S.predict && st.running && !st.over) ? S.predict() : [];
   for (const pr of preds){
