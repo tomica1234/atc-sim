@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sector Sweep — Radar Approach Control</title>
+<title>Sector Sweep — レーダー進入管制</title>
 <!--
   Sector Sweep — a CRT-style air traffic control arcade game.
   Single file, no dependencies. Open in any modern browser.
@@ -142,19 +142,19 @@
 <body>
 <div id="app">
   <header>
-    <div class="brand">SECTOR SWEEP<small>RADAR APPROACH CONTROL — KSEA</small></div>
-    <span class="stat">SHIFT <b id="uiClock">00:00</b></span>
-    <span class="stat">SCORE <b id="uiScore">0</b></span>
-    <span class="stat">LAND <b id="uiLanded">0</b></span>
-    <span class="stat">GO&#8209;AROUND <b id="uiGo">0</b></span>
-    <span class="stat" id="wrapConflict">CONFLICT <b id="uiConflict">0</b></span>
-    <span class="stat" id="wrapStrikes">STRIKES <b id="uiStrikes">0/3</b></span>
+    <div class="brand">SECTOR SWEEP<small>レーダー進入管制 — KSEA</small></div>
+    <span class="stat">シフト時間 <b id="uiClock">00:00</b></span>
+    <span class="stat">スコア <b id="uiScore">0</b></span>
+    <span class="stat">着陸 <b id="uiLanded">0</b></span>
+    <span class="stat">ゴーアラウンド <b id="uiGo">0</b></span>
+    <span class="stat" id="wrapConflict">間隔警告 <b id="uiConflict">0</b></span>
+    <span class="stat" id="wrapStrikes">ストライク <b id="uiStrikes">0/3</b></span>
     <span class="spacer"></span>
-    <button id="btnPause">PAUSE</button>
-    <button id="btnTrain">TRAINING</button>
-    <button id="btnSound" class="on">AUDIO ON</button>
-    <button id="btnHelp">HELP</button>
-    <button id="btnRestart">NEW SHIFT</button>
+    <button id="btnPause">一時停止</button>
+    <button id="btnTrain">トレーニング</button>
+    <button id="btnSound" class="on">音声 ON</button>
+    <button id="btnHelp">ヘルプ</button>
+    <button id="btnRestart">新しいシフト</button>
   </header>
 
   <main>
@@ -165,20 +165,20 @@
       <div class="overlay show" id="ovStart">
         <div class="card">
           <h2>SECTOR SWEEP</h2>
-          <h3>AIR TRAFFIC CONTROL — ARCADE RADAR SIM</h3>
-          <p>You are on the <b>Tower/Radar combined position</b> at a single-runway airport.
-             Aircraft enter your scope from all edges heading for the field.</p>
-          <p><b>1. Select</b> an aircraft (click its blip or its flight strip).<br>
-             <b>2. Click a point on the scope</b> to vector it there — the plane turns onto that track.<br>
-             <b>3. Spin the wheel</b> (or drag) while a plane is selected to change its speed.<br>
-             <b>4. Land them:</b> a green approach corridor runs out from the runway threshold.
-             An aircraft crossing the <b>final gate</b> on course, spaced behind the traffic ahead,
-             is handed off to Tower and lands automatically.</p>
-          <p>Aircraft that cross the gate <b>off-course, too low or too close</b> are sent around (−30).
-             Two aircraft inside the separation minimum for 2 seconds is a <b>loss of separation</b> —
-             a strike. Three strikes end the shift. Fuel runs out if you hold someone too long.</p>
-          <button class="go" id="btnStart">TAKE THE POSITION</button>
-          <p style="text-align:center;margin:12px 0 0"><button id="btnTrainStart">START WITH A TRAINING LESSON</button></p>
+          <h3>航空管制 — アーケード レーダーシミュレーター</h3>
+          <p>あなたは単一滑走路空港の<b>タワー／レーダー兼務席</b>につきました。
+             各辺から場を目指す航空機がスクリーンに進入してきます。</p>
+          <p><b>1. 選択</b> — 航空機をクリック（ブリップまたはフライトストリップ）。<br>
+             <b>2. スクリーンの点をクリック</b> — その針路へベクトル誘導します。機体はその方向へ旋回します。<br>
+             <b>3. ホイール回転</b>（またはドラッグ）で選択中の機の速度を変更。<br>
+             <b>4. 着陸させる:</b> 滑走路端から緑色の進入通路が伸びています。
+             最終進入線に<b>確立したままゲートを通過</b>し、先行機との間隔が保たれていれば、
+             タワーへ引き継がれ自動で着陸します。</p>
+          <p>ゲートを<b>進路逸脱・低すぎ・接近しすぎ</b>で通過した機はゴーアラウンド（−30）。
+             2機が最小間隔内で2秒継続すると<b>間隔逸脱</b> — ストライクです。
+             ストライク3回でシフト終了。長時間待機させると燃料が尽きます。</p>
+          <button class="go" id="btnStart">管制につく</button>
+          <p style="text-align:center;margin:12px 0 0"><button id="btnTrainStart">教習（トレーニング）から始める</button></p>
         </div>
       </div>
 
@@ -186,58 +186,56 @@
 
       <div class="overlay" id="ovEnd">
         <div class="card">
-          <h2 id="endTitle">SHIFT OVER</h2>
-          <h3 id="endReason">THREE STRIKES LOGGED</h3>
+          <h2 id="endTitle">シフト終了</h2>
+          <h3 id="endReason">ストライク3回</h3>
           <div class="scores">
-            <div>SCORE<b id="endScore">0</b></div>
-            <div>LANDED<b id="endLanded">0</b></div>
-            <div>BEST<b id="endBest">0</b></div>
-            <div>SHIFT<b id="endClock">00:00</b></div>
+            <div>スコア<b id="endScore">0</b></div>
+            <div>着陸数<b id="endLanded">0</b></div>
+            <div>ベスト<b id="endBest">0</b></div>
+            <div>シフト時間<b id="endClock">00:00</b></div>
           </div>
           <p id="endRank" style="text-align:center;letter-spacing:.2em;color:var(--p1)"></p>
-          <button class="go" id="btnAgain">FLY ANOTHER SHIFT</button>
+          <button class="go" id="btnAgain">次のシフトへ</button>
         </div>
       </div>
 
       <div class="overlay" id="ovHelp">
         <div class="card">
-          <h2>OPERATIONS MANUAL</h2>
-          <h3>CONTROLS &amp; RULES</h3>
+          <h2>運用マニュアル</h2>
+          <h3>操作とルール</h3>
           <p>
-            <kbd>click blip / strip</kbd> select aircraft · <kbd>Esc</kbd> deselect<br>
-            <kbd>click scope</kbd> vector to that point (turns onto the track)<br>
-            <kbd>wheel / drag</kbd> speed ±5 kt within limits · <kbd>S</kbd> slow · <kbd>F</kbd> full thrust<br>
-            <kbd>H</kbd> hold (orbit) at current fix · <kbd>A</kbd> resume direct to destination<br>
-            <kbd>G</kbd> clear for ILS approach (auto-vector to the corridor)<br>
-            <kbd>Tab</kbd> next arrival · <kbd>Space</kbd> pause · <kbd>N</kbd> new shift
+            <kbd>ブリップ/ストリップをクリック</kbd> 機体選択 · <kbd>Esc</kbd> 選択解除<br>
+            <kbd>スクリーンをクリック</kbd> その点へベクトル誘導（針路へ旋回）<br>
+            <kbd>ホイール / ドラッグ</kbd> 速度 ±5 kt（制限内） · <kbd>S</kbd> 減速 · <kbd>F</kbd> 全推力<br>
+            <kbd>H</kbd> 現在位置で待機旋回 · <kbd>A</kbd> 直航再開<br>
+            <kbd>G</kbd> ILS進入許可（進入通路へ自動誘導）<br>
+            <kbd>Tab</kbd> 次の進入機 · <kbd>Space</kbd> 一時停止 · <kbd>N</kbd> 新しいシフト
           </p>
-          <p><b>Landing.</b> The dashed green line is the final approach course. An aircraft that
-            crosses the amber <b>GATE</b> marker aligned with the course, at or above the glide path,
-            and at least the minimum spacing behind the one ahead → landing (+100, +bonus for
-            smooth spacing). Crossing it anywhere else → go-around (−30).</p>
-          <p><b>Hazards.</b> Loss of separation (blips flash red) = strike. Out of fuel = strike and
-            a crash marker on the scope. Departures are launched automatically from the runway —
-            they follow a published yellow departure track, so don't park arrivals on it.</p>
-          <button class="go" id="btnHelpClose">BACK TO THE SCOPE</button>
+          <p><b>着陸。</b>緑の破線が最終进入路です。進入路に沿って琥珀色の<b>ゲート</b>を通過し、
+            glide path 以上、先行機との最小間隔以上であれば → 着陸（+100、間隔が滑らかだとボーナス）。
+            それ以外の通過はゴーアラウンド（−30）。</p>
+          <p><b>危険。</b>間隔逸脱（ブリップが赤点滅）= ストライク。燃料切れ = ストライク＋現場にクラッシュマーク。
+            出発機は自動的に離陸し、公表済みの黄色い出発ルートを進みます — 進入機をその上に留めないでください。</p>
+          <button class="go" id="btnHelpClose">スクリーンに戻る</button>
         </div>
       </div>
     </div>
 
     <aside>
-      <h2>ACTIVE TRAFFIC <span id="uiCount"></span></h2>
-      <div id="uiStrips"><div class="empty">— no traffic —</div></div>
-      <h2>SELECTED</h2>
-      <div id="uiDetail" class="empty">— none selected —</div>
-      <h2>PROCEDURES</h2>
+      <h2>アクティブ交通 <span id="uiCount"></span></h2>
+      <div id="uiStrips"><div class="empty">— 交通なし —</div></div>
+      <h2>選択中</h2>
+      <div id="uiDetail" class="empty">— 選択なし —</div>
+      <h2>手順</h2>
       <div class="help">
-        <div><span class="k">vector</span> click a point on the scope</div>
-        <div><span class="k">speed</span> wheel / drag, or <kbd>S</kbd>/<kbd>F</kbd></div>
-        <div><span class="k">hold</span> <kbd>H</kbd> orbit in place</div>
-        <div><span class="k">approach</span> <kbd>G</kbd> clear for ILS</div>
-        <div><span class="k">separation</span> <b id="uiSepPx">—</b> px radar minimum</div>
+        <div><span class="k">ベクトル</span> スクリーンの点をクリック</div>
+        <div><span class="k">速度</span> ホイール / ドラッグ、または <kbd>S</kbd>/<kbd>F</kbd></div>
+        <div><span class="k">待機</span> <kbd>H</kbd> その場で旋回待機</div>
+        <div><span class="k">進入</span> <kbd>G</kbd> ILS進入許可</div>
+        <div><span class="k">間隔</span> レーダー最小 <b id="uiSepPx">—</b> px</div>
       </div>
-      <h2>EVENT LOG</h2>
-      <div id="uiLog" class="help"><div class="empty">— quiet —</div></div>
+      <h2>イベントログ</h2>
+      <div id="uiLog" class="help"><div class="empty">— 静か —</div></div>
     </aside>
   </main>
 </div>
@@ -382,15 +380,15 @@ CORE.startTraining = function(){
   const a2 = mkPlane({ kind:"arr", x:TRAINING.arr2.x, y:TRAINING.arr2.y, hdg:TRAINING.arr2.hdg,
     spd:TRAINING.arr2.spd, alt:TRAINING.arr2.alt, targetAlt:CFG.patternAlt });
   CORE.setNoOvershoot(a1.id, true); CORE.setNoOvershoot(a2.id, true);
-  logEvent("in", `${a1.cs} inbound from the field — vector him onto the final`);
-  logEvent("in", `${a2.cs} inbound behind ${a1.cs} — watch your spacing`);
+  logEvent("in", `${a1.cs} 場外から進入 — ベクトル誘導で最終进入線へ`);
+  logEvent("in", `${a2.cs} ${a1.cs} の後方から進入 — 間隔に注意`);
   core.train = {
     t:0, phase:"brief", depSpawned:false,
     a1:a1.id, a2:a2.id, dep:null,
     obj:{ vector:false, approach:false, land1:false, space:false, land2:false, dep:false },
     stepIdx:0, hintTimer:0, doneAt:null, failed:false,
   };
-  logEvent("open", "training position — instructor on frequency");
+  logEvent("open", "トレーニング開始 — 教官が周波数についています");
   CORE.hint = trainHint();
 };
 
@@ -398,22 +396,22 @@ function trainDone(key){
   const tr = core.train; if (!tr || tr.obj[key]) return false;
   tr.obj[key] = true;
   tr.stepIdx = Object.keys(tr.obj).filter(k=>tr.obj[k]).length;
-  logEvent("cmd", `TRAINING — step complete: ${key.replace("_"," ")}`);
+  logEvent("cmd", `トレーニング — 項目達成: ${key.replace("_"," ")}`);
   return true;
 }
 function trainHint(){
   const tr = core.train; if (!tr) return null;
-  if (tr.failed) return { text:"Both arrivals left the board — press TRAINING to try the lesson again.", done:true };
+  if (tr.failed) return { text:"両機の進入機が画面から出てしまいました — 「トレーニング」ボタンで再挑戦してください。", done:true };
   const o = tr.obj;
   if (o.vector && o.approach && o.land1 && o.space && o.land2 && o.dep)
-    return { text:"Lesson complete — review the debrief.", done:true };
+    return { text:"教習完了 — 結果を確認してください。", done:true };
   const steps = [
-    { text:"STEP 1 — Click the inbound aircraft on your left, then click a point NORTH of it (above the runway). It turns onto that track. Watch its leader line follow your click.", show: !o.vector },
-    { text:"STEP 2 — With it selected, press G (CLEAR APPROACH). It will intercept the dashed green final and fly itself to the amber GATE. Keep it above the glide path — the data block shows what altitude you need at the gate.", show: o.vector && !o.approach },
-    { text:"STEP 3 — Let it track in and cross the gate on course. A landing is automatic once it does.", show: o.approach && !o.land1 },
-    { text:"STEP 4 — A second aircraft now joins behind it on the same final. Landings need spacing: if they get too close at the gate, the second one goes around (−30). Slow the trailing one with the wheel (or S) until a comfortable gap opens.", show: o.land1 && !o.space },
-    { text:"STEP 5 — Good. Clear the second aircraft for the approach (G) and bring it in behind the first.", show: o.space && !o.land2 },
-    { text:"STEP 6 — A departure is holding short. Wait until the runway is clear, then click TAKE OFF to launch it down the yellow track.", show: o.land2 && !o.dep },
+    { text:"ステップ1 — 左側の進入機をクリックし、その北側（滑走路より上）の点をクリックしてください。機体はその針路へ旋回します。リーダーラインがクリックに追随するのを見てください。", show: !o.vector },
+    { text:"ステップ2 — 選択したまま G（進入許可）を押してください。緑の破線の最終進入線にインターセプトし、琥珀色のゲートへ自律で飛びます。glide path より高さを保ってください — データブロックにゲート通過に必要な高度が表示されます。", show: o.vector && !o.approach },
+    { text:"ステップ3 — 進入路にトラッキングさせてゲートを通過させましょう。条件が揃えば着陸は自動です。", show: o.approach && !o.land1 },
+    { text:"ステップ4 — 同一進入線の後方に2機目が加わります。着陸には間隔が必要です。ゲートで接近しすぎると2機目はゴーアラウンド（−30）になります。後続機をホイール（または S）で減速し、十分な間隔を開けてください。", show: o.land1 && !o.space },
+    { text:"ステップ5 — 良い調子です。2機目に進入許可（G）を出し、1機目の後方に続けてください。", show: o.space && !o.land2 },
+    { text:"ステップ6 — 出発機が滑走路手前で待機中です。滑走路が空くのを待ち、離陸許可を出して黄色い出発ルートで離陸させてください。", show: o.land2 && !o.dep },
   ];
   const s = steps.find(s => s.show);
   return s ? { text:s.text } : null;
@@ -450,7 +448,7 @@ CORE.spawnArrival = function(){
   hdg = hdg + angDiff(hdg,toField)*0;   // keep edge heading; player must work it
   const heavy = HEAVY.test(pickCallsign().slice(0,3));
   const p = mkPlane({ kind:"arr", x, y, hdg, spd: 250 + rng()*60, alt: CFG.spawnAlt, targetAlt: CFG.patternAlt, heavy });
-  logEvent("in", `${p.cs} inbound FL${String(Math.round(p.alt/100)).padStart(3,"0")} from ${["W","E","S","S"][edge]}`);
+  logEvent("in", `${p.cs} 進入 FL${String(Math.round(p.alt/100)).padStart(3,"0")} ${["西","東","南","南"][edge]}方面から`);
   return p;
 };
 
@@ -458,7 +456,7 @@ CORE.spawnDeparture = function(){
   const route = ROUTES_OUT[(Math.random()*ROUTES_OUT.length)|0];
   const p = mkPlane({ kind:"dep", x: RW.x - RW.ux*(RW.len/2), y: RW.y - RW.uy*(RW.len/2),
                       hdg: RW.hdg, spd: CFG.vMin*0.55, alt: CFG.touchdownAlt, route, phase:"roll" });
-  logEvent("dep", `${p.cs} line up and depart ${route.name}`);
+  logEvent("dep", `${p.cs} 進入待ち — 離陸滑走路へ、出発ルート ${route.name}`);
   return p;
 };
 
@@ -521,7 +519,7 @@ CORE.nudgeSpeed = function(id, d){
 CORE.hold = function(id){
   const p = byId(id); if (!p || p.state !== "air") return;
   p.mode = "hold"; p.holdFix = { x:p.x, y:p.y }; p.waypoint = null;
-  logEvent("cmd", `${p.cs} fly ahead, hold as instructed`);
+  logEvent("cmd", `${p.cs} そのまま直進 — 指示どおり待機`);
 };
 CORE.resumeDirect = function(id){
   const p = byId(id); if (!p || p.state !== "air") return;
@@ -548,7 +546,7 @@ CORE.clearApproach = function(id){
   if (onFinal && !(along > CFG.corridorLen * 1.4)){
     p.mode = "approach"; p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
     p._wpRef = null; p._wpPrev = null; p._wpClosing = false; p.holdFix = null;
-    logEvent("cmd", `${p.cs} cleared approach — established on the final`);
+    logEvent("cmd", `${p.cs} 進入許可 — 最終进入に確立`);
     return;
   }
   // hand the aircraft off on a side of the fix away from its offset, so the intercept
@@ -564,7 +562,7 @@ CORE.clearApproach = function(id){
   // draining and approaches were judged "off course" they had never actually flown.
   p._wpRef = null; p._wpPrev = null; p._wpClosing = false;
   p.holdFix = null;
-  logEvent("cmd", `${p.cs} cleared approach — via ${Math.round(fix.x)},${Math.round(fix.y)} transition`);
+  logEvent("cmd", `${p.cs} 進入許可 — (${Math.round(fix.x)},${Math.round(fix.y)}) 遷移点経由`);
 };
 function byId(id){ return core.planes.find(p => p.id === id) || null; }
 CORE.byId = byId;
@@ -744,11 +742,11 @@ function flyStep(p, dt){
         // what restarted the orbit: the next southward pass put it on a fresh downwind
         // waypoint and the wide leg began again from scratch.
         p._noOvershoot = true;
-        logEvent("cmd", `${p.cs} wide of the downwind — joining the final`);
+        logEvent("cmd", `${p.cs} ウインドが広い — 最終进入へ回帰`);
       } else if (onFinal){
         p.mode = "approach"; p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
         p._wpPrev = null; p._wpRef = null; p._wpClosing = false;
-        logEvent("cmd", `${p.cs} established — inbound the gate`);
+        logEvent("cmd", `${p.cs} 確立 — ゲート方面へ進入`);
       } else {
         p._wpPrev = null; p._wpRef = null; p._wpClosing = false;
         p.mode = "heading"; p.waypoint = null;    // leg over: fly the last track outbound
@@ -815,7 +813,7 @@ function flyStep(p, dt){
       const nearAxis = Math.abs(crossSigned) < 70 && axisAligned;
       if (nearAxis && northbound){
         p.waypoint = { x: RW.gate.x, y: RW.gate.y, joinOnly: true };
-        logEvent("cmd", `${p.cs} established on the final approach course`);
+        logEvent("cmd", `${p.cs} 最終进入路に確立`);
       } else if (along > 0 && northbound && Math.abs(crossSigned) < 150){
         // North of the gate, near the axis, but pointing AWAY from the field: there is no
         // final to join yet and flying to the transition fix is a backwards leg — that arc
@@ -828,7 +826,7 @@ function flyStep(p, dt){
         p._revExt = (p._revExt || 0) + 1;
         if (!p._revFix){
           p._revFix = { x: p.x + RW.ux*240 + (-RW.uy)*off, y: p.y + RW.uy*240 + (-RW.ux)*off };
-          logEvent("cmd", `${p.cs} flown past the final — extend upwind, downwind ${off > 0 ? "left" : "right"}`);
+          logEvent("cmd", `${p.cs} 最終进入線を通り過ぎ — 上風へ延伸、${off > 0 ? "左" : "右"}ウィンド`);
         }
         want = Math.atan2(p._revFix.y - p.y, p._revFix.x - p.x);
       } else {
@@ -840,7 +838,7 @@ function flyStep(p, dt){
       const off = 90 * Math.sign(crossSigned || 1);
       if (!p._revFix){
         p._revFix = { x: p.x + RW.ux*240 + (-RW.uy)*off, y: p.y + RW.uy*240 + (-RW.ux)*off };
-        logEvent("cmd", `${p.cs} flown past the final — extend upwind, downwind ${off > 0 ? "left" : "right"}`);
+        logEvent("cmd", `${p.cs} 最終进入線を通り過ぎ — 上風へ延伸、${off > 0 ? "左" : "右"}ウィンド`);
       }
       want = Math.atan2(p._revFix.y - p.y, p._revFix.x - p.x);
     } else if (northbound && along > -CFG.corridorLen*2){
@@ -1162,13 +1160,13 @@ function depStep(p, dt){
     p.y += Math.sin(RW.hdg) * lerp(40, CFG.vMin*1.05, p.rollT/need) * dt;
     if (p.rollT >= need){
       p.phase = "climb"; p.mode = "depTrack"; p.hdg = p.route.hdg; p.targetSpd = 260;
-      logEvent("air", `${p.cs} airborne ${p.route.name}`);
+      logEvent("air", `${p.cs} 離陸 — ルート ${p.route.name}`);
     }
     return;
   }
   flyStep(p, dt);
   const d = Math.hypot(p.x - RW.x, p.y - RW.y);
-  if (d > p.route.dist || p.alt > 8000){ p.dead = true; logEvent("out", `${p.cs} left the sector (${p.route.name})`); }
+  if (d > p.route.dist || p.alt > 8000){ p.dead = true; logEvent("out", `${p.cs} セクター退出 (${p.route.name})`); }
 }
 
 // ---------- arrival landing gate ----------
@@ -1214,7 +1212,7 @@ function arrStep(p, dt){
     p.waypoint = { x: RW.gate.x + (-RW.uy)*Math.sign(cross || 1) * CFG.corridorLen*0.7, y: RW.threshold.y + CFG.patternOffset };
     p.targetAlt = CFG.patternAlt;
     p._downwind = true;
-    logEvent("leg", `${p.cs} flew past the field — extending downwind for another approach`);
+    logEvent("leg", `${p.cs} 場を通り過ぎ — ウインド延伸、もう一度進入`);
   }
   // landed aircraft taxi/roll out on the runway then leave the board
   if (p.state === "landing"){
@@ -1224,7 +1222,7 @@ function arrStep(p, dt){
     p.spd *= (1 - 0.5*dt);
     if (Math.hypot(p.x-RW.x, p.y-RW.y) > RW.len*0.55 || p.spd < 30){
       p.state = "clear"; p.clearT = 0;
-      logEvent("clr", `${p.cs} clear of the runway`);
+      logEvent("clr", `${p.cs} 滑走路クリア`);
     }
     return;
   }
@@ -1283,10 +1281,10 @@ function judgeLanding(p){
   const committed = nearCorridor && atAlt && Math.abs(angDiff(p.hdg, RW.hdg)) < 1.2;
   if (!committed){
     // not committed to the approach: fly over the field and continue in-tray traffic
-    logEvent("leg", `${p.cs} overflight — not established for landing`);
+    logEvent("leg", `${p.cs} 場地上空通過 — 着陸態勢にありません`);
     return;
   }
-  if (!onCourse(p)){ goAround(p, "off course at the gate"); return; }
+  if (!onCourse(p)){ goAround(p, "ゲートで進路逸脱"); return; }
   // A committed approach that is NOT stabilized — wide offset or a nose well off the
   // course — must be waved off. The on-course test above only accepts the good cases;
   // without this branch an unstabilized crossing fell through to the altitude checks and
@@ -1294,10 +1292,10 @@ function judgeLanding(p){
   // near the committed limit) then re-flew as a "not established" overflight instead of
   // going around. This is what separates a scored approach from a lucky fly-through.
   const wide = cross > CFG.corridorLen * 0.35 || Math.abs(angDiff(p.hdg, RW.hdg)) > 0.9;
-  if (wide){ goAround(p, "unstabilized at the gate"); return; }
-  if (alt < need){ goAround(p, "below glide path"); return; }
-  if (alt > CFG.glideAlt + 1400){ goAround(p, "too high at the gate"); return; }
-  if (!spacingOk(p)){ goAround(p, "spacing too close to traffic ahead"); return; }
+  if (wide){ goAround(p, "ゲートで不安定"); return; }
+  if (alt < need){ goAround(p, " glide path 以下"); return; }
+  if (alt > CFG.glideAlt + 1400){ goAround(p, "ゲートで高度過大"); return; }
+  if (!spacingOk(p)){ goAround(p, "先行機との間隔不足"); return; }
 
   // landed
   p.state = "landing"; p.mode = "heading"; p.hdg = RW.hdg; p.alt = CFG.touchdownAlt + 200;
@@ -1305,7 +1303,7 @@ function judgeLanding(p){
   const smooth = Math.max(0, 30 - Math.abs(p.spd - 170) * 0.15);
   const pts = Math.round(CFG.scoreLand + smooth);
   core.score += pts;
-  logEvent("land", `${p.cs} touchdown runway — ${pts} pts`);
+  logEvent("land", `${p.cs} 接地 — ${pts}点`);
 }
 function goAround(p, why){
   p.goArounds++;
@@ -1339,7 +1337,7 @@ function goAround(p, why){
   }
   // repositioning crosses the gate line — re-arm the crossing detector at the NEW position
   p._along = alongGate(p);
-  logEvent("go", `${p.cs} go-around — ${why}`);
+  logEvent("go", `${p.cs} ゴーアラウンド — ${why}`);
 }
 
 // ---------- separation monitor ----------
@@ -1359,7 +1357,7 @@ function separationCheck(dt){
         (((RW.gate.x - p.x)*RW.ux + (RW.gate.y - p.y)*RW.uy) < CFG.corridorLen && onCourse(p));
       if (onFinal){ p.conflictT = 0; p._warned = false; continue; }
       p.conflictT += dt;
-      if (!p._warned){ p._warned = true; core.conflicts++; logEvent("tcas", `TRAFFIC TRAFFIC — ${p.cs} below minimum separation`); }
+      if (!p._warned){ p._warned = true; core.conflicts++; logEvent("tcas", `トラフィック トラフィック — ${p.cs} 最小間隔以下`); }
       if (p.conflictT >= CFG.conflictGrace && !p._struck){
         p._struck = true; strike(CFG.scoreConflictStrike, `loss of separation with ${p.cs}`);
       }
@@ -1373,19 +1371,19 @@ function separationCheck(dt){
 function strike(pts, why){
   core.strikes++;
   core.score += pts;
-  logEvent("strike", `STRIKE ${core.strikes}/${CFG.strikesMax} — ${why}`);
-  if (core.strikes >= CFG.strikesMax) endShift("THREE STRIKES LOGGED");
+  logEvent("strike", `ストライク ${core.strikes}/${CFG.strikesMax} — ${why}`);
+  if (core.strikes >= CFG.strikesMax) endShift("ストライク3回");
 }
 
 function fuelCheck(dt){
   for (const p of core.planes){
     if (p.dead || p.state !== "air") continue;
     p.fuel -= 0; // burn handled in flyStep; here only warnings/crash
-    if (p.fuel < CFG.fuelReserve && !p._minfuel){ p._minfuel = true; logEvent("fuel", `${p.cs} declaring minimum fuel`); }
+    if (p.fuel < CFG.fuelReserve && !p._minfuel){ p._minfuel = true; logEvent("fuel", `${p.cs} 最低燃料を宣言`); }
     if (p.fuel <= 0){
       p.dead = true;
-      logEvent("crash", `${p.cs} flameout — out of fuel near the sector`);
-      strike(CFG.scoreFuelStrike, `${p.cs} ran dry on fuel`);
+      logEvent("crash", `${p.cs} エンジン停止 — 場内で燃料切れ`);
+      strike(CFG.scoreFuelStrike, `${p.cs} 燃料切れ`);
     }
   }
 }
@@ -1480,7 +1478,7 @@ function trainStep(dt){
       tr.doneAt = tr.t;
     }
   } else if (tr.t - tr.doneAt > 1.5){
-    core.over = true; core.running = false; core.endReason = "TRAINING COMPLETE";
+    core.over = true; core.running = false; core.endReason = "トレーニング完了";
   }
 
   tr.hintTimer += dt;
@@ -1501,19 +1499,19 @@ CORE.reset = function(){
   });
   idSeq = 1;
 };
-CORE.begin = function(){ core.running = true; logEvent("open", "position taken — radar contact"); };
+CORE.begin = function(){ core.running = true; logEvent("open", "管制開始 — レーダー接触"); };
 function endShift(reason){
   core.over = true; core.running = false; core.endReason = reason;
 }
 CORE.endReason = null;
 CORE.CFG = CFG; CORE.RW = RW; CORE.glideAltAt = glideAltAt;
 CORE.rank = function(score){
-  if (score >= 2000) return "MASTER CONTROLLER";
-  if (score >= 1400) return "SENIOR APPROACH";
-  if (score >= 900)  return "CERTIFIED";
-  if (score >= 500)  return "DEVELOPING";
-  if (score >= 150)  return "TRAINEE";
-  return "STILL IN GROUND SCHOOL";
+  if (score >= 2000) return "達人管制官";
+  if (score >= 1400) return "熟練アプローチ管制";
+  if (score >= 900)  return "認定管制官";
+  if (score >= 500)  return "成長中";
+  if (score >= 150)  return "見習い";
+  return "地上教室で修行中";
 };
 
 window.SECTOR_SWEEP = CORE;
@@ -1638,7 +1636,7 @@ function drawSpacingAids(){
     const mx = (P.x+Q.x)/2, my = (P.y+Q.y)/2;
     ctx.fillStyle = urgent ? "rgba(255,95,86,.9)" : "rgba(255,194,74,.8)";
     ctx.font = "9px monospace";
-    ctx.fillText("CPA " + Math.max(0,Math.round(pr.t)) + "s", mx+4, my-3);
+    ctx.fillText("CPA " + Math.max(0,Math.round(pr.t)) + "秒", mx+4, my-3);
     ctx.restore();
   }
 }
@@ -1678,7 +1676,7 @@ function drawRunwayAndCorridor(){
   ctx.beginPath(); ctx.moveTo(A.x,A.y); ctx.lineTo(B.x,B.y); ctx.stroke();
   ctx.fillStyle = C.p1; ctx.font = "10px monospace";
   const mid = toScreen({x:RW.x,y:RW.y});
-  ctx.fillText("RWY 18C", mid.x + 10, mid.y);
+  ctx.fillText("滑走路 18C", mid.x + 10, mid.y);
   ctx.restore();
   // gate marker
   const g = toScreen(RW.gate);
@@ -1686,7 +1684,7 @@ function drawRunwayAndCorridor(){
   ctx.strokeStyle = C.amber; ctx.lineWidth = 1.4;
   ctx.beginPath(); ctx.arc(g.x,g.y,7,0,Math.PI*2); ctx.stroke();
   ctx.fillStyle = "rgba(255,194,74,.8)"; ctx.font="9px monospace";
-  ctx.fillText("GATE", g.x+10, g.y+3);
+  ctx.fillText("ゲート", g.x+10, g.y+3);
   ctx.restore();
 }
 
@@ -1802,19 +1800,19 @@ function hud(){
   const live = st.planes.filter(p => !p.dead);
   $("uiCount").textContent = live.length ? `(${live.length})` : "";
   const stripBox = $("uiStrips");
-  if (!live.length){ stripBox.innerHTML = '<div class="empty">— no traffic —</div>'; }
+  if (!live.length){ stripBox.innerHTML = '<div class="empty">— 交通なし —</div>'; }
   else {
     stripBox.innerHTML = live.map(p => {
       const cls = [p.kind==="dep"?"dep":"", st.selected===p.id?"sel":"",
         p._conflict?"bad": (p._minfuel||p.goArounds)?"warn":""].join(" ").trim();
-      const status = p.kind==="dep" ? (p.phase==="roll"?"LINE UP":"DEP "+p.route.name)
-        : p.state==="landing" ? "LANDING" : p.state==="clear" ? "CLEAR"
-        : p.mode==="approach" ? "ESTABLISHED" : p.mode==="hold" ? "HOLDING"
-        : p.goArounds ? "GO-AROUND "+p.goArounds : "VECTOR";
+      const status = p.kind==="dep" ? (p.phase==="roll"?"離陸待ち":"出発 "+p.route.name)
+        : p.state==="landing" ? "着陸中" : p.state==="clear" ? "滑走路上クリア"
+        : p.mode==="approach" ? "進入確立" : p.mode==="hold" ? "待機中"
+        : p.goArounds ? "ゴーアラウンド "+p.goArounds : "誘導中";
       return `<div class="strip ${cls}" data-id="${p.id}">
         <span class="cs">${p.cs}</span>
         <span class="alt">${p.state==="air"&&p.kind==="arr"?("FL"+String(Math.round(p.alt/100)).padStart(3,"0")):(p.kind==="dep"?"GND/CLB":"")}</span>
-        <span class="hdg">HDG ${hdgTxt(p.hdg)} ${Math.round(p.spd)}kt</span>
+        <span class="hdg">方位 ${hdgTxt(p.hdg)} ${Math.round(p.spd)}kt</span>
         <span class="st">${status}</span></div>`;
     }).join("");
   }
@@ -1822,19 +1820,19 @@ function hud(){
   // selected detail
   const sel = st.selected != null ? S.byId(st.selected) : null;
   const det = $("uiDetail");
-  if (!sel || sel.dead){ det.className = "detail empty"; det.textContent = "— none selected —"; }
+  if (!sel || sel.dead){ det.className = "detail empty"; det.textContent = "— 選択なし —"; }
   else {
     det.className = "";
     const dGate = Math.max(0, ((S.RW.gate.x - sel.x)*S.RW.ux + (S.RW.gate.y - sel.y)*S.RW.uy));
     det.innerHTML = `<div class="strip sel" style="cursor:default">
       <span class="cs">${sel.cs}${sel.heavy?" (H)":""}</span><span class="alt"></span>
-      <span class="hdg"></span><span class="st">${Math.round(sel.fuel)}s FUEL</span></div>
+      <span class="hdg"></span><span class="st">燃料 ${Math.round(sel.fuel)}秒</span></div>
       <div class="help">
-        <div><span class="k">speed</span>${Math.round(sel.spd)} kt (cmd ${Math.round(sel.targetSpd)}) — limits ${CFG.vMin}–${CFG.vMax}</div>
-        <div><span class="k">altitude</span>${Math.round(sel.alt)} ft · cmd ${Math.round(sel.targetAlt)}</div>
-        <div><span class="k">to gate</span>${Math.round(dGate)} nm-equivalent</div>
-        <div><span class="k">glide path</span>${sel.kind==="arr"?("need ≥ "+Math.round(S.glideAltAt(dGate))+" ft"):"departure"}</div>
-        <div><span class="k">mode</span>${sel.mode}${sel.route?" via "+sel.route.name:""}</div>
+        <div><span class="k">速度</span>${Math.round(sel.spd)} kt（指令 ${Math.round(sel.targetSpd)}）— 制限 ${CFG.vMin}–${CFG.vMax}</div>
+        <div><span class="k">高度</span>${Math.round(sel.alt)} ft · 指令 ${Math.round(sel.targetAlt)}</div>
+        <div><span class="k">ゲートまで</span>${Math.round(dGate)} px相当</div>
+        <div><span class="k">glide path</span>${sel.kind==="arr"?("≥ "+Math.round(S.glideAltAt(dGate))+" ft 必要"):"出発機"}</div>
+        <div><span class="k">モード</span>${sel.mode}${sel.route?" 経由 "+sel.route.name:""}</div>
       </div>`;
   }
 
@@ -1845,7 +1843,7 @@ function hud(){
       : e.kind==="go"||e.kind==="fuel" ? "var(--amber)"
       : e.kind==="land" ? "var(--p1)" : "";
     return `<div style="color:${col||'inherit'}">${fmtTime(e.t)}  ${escapeHtml(e.text)}</div>`;
-  }).join("") : '<div class="empty">— quiet —</div>';
+  }).join("") : '<div class="empty">— 静か —</div>';
 
   // coach band: the training lesson's current instruction (hidden in free play)
   const hint = S.hint || null;
@@ -1940,7 +1938,7 @@ function newShift(){ startShift(); }
 function togglePause(){
   if (!S.state.running || S.state.over) return;
   S.state.paused = !S.state.paused;
-  $("btnPause").textContent = S.state.paused ? "RESUME" : "PAUSE";
+  $("btnPause").textContent = S.state.paused ? "再開" : "一時停止";
   $("btnPause").classList.toggle("on", S.state.paused);
 }
 $("btnStart").addEventListener("click", startShift);
@@ -1956,7 +1954,7 @@ $("btnHelpClose").addEventListener("click", () => { ovHelp.classList.remove("sho
 
 let bestStored = 0;
 try { bestStored = Number(localStorage.getItem("sector-sweep-best") || 0); } catch(e){}
-$("btnSound").addEventListener("click", () => { audioOn = !audioOn; $("btnSound").textContent = audioOn ? "AUDIO ON" : "AUDIO OFF"; $("btnSound").classList.toggle("on", audioOn); });
+$("btnSound").addEventListener("click", () => { audioOn = !audioOn; $("btnSound").textContent = audioOn ? "音声 ON" : "音声 OFF"; $("btnSound").classList.toggle("on", audioOn); });
 
 /* ---------- audio (tiny WebAudio blips) ---------- */
 let audioOn = true, actx = null;
@@ -1997,14 +1995,14 @@ function showEnd(){
   bestStored = Math.max(bestStored, st.score);
   try { localStorage.setItem("sector-sweep-best", String(bestStored)); } catch(e){}
   const training = !!st.training;
-  $("endTitle").textContent = training ? "LESSON COMPLETE" : "SHIFT OVER";
-  $("endReason").textContent = st.endReason || "END OF SHIFT";
+  $("endTitle").textContent = training ? "教習完了" : "シフト終了";
+  $("endReason").textContent = st.endReason || "シフト終了時刻";
   $("endScore").textContent = st.score;
   $("endLanded").textContent = st.landed;
   $("endBest").textContent = bestStored;
   $("endClock").textContent = fmtTime(st.time);
   $("endRank").textContent = training
-    ? "NOW TAKE THE POSITION FOR REAL — PRESS N OR NEW SHIFT"
+    ? "本番の管制につきましょう — N または「新しいシフト」を押してください"
     : S.rank(st.score);
   if (coach) coach.className = "";
   ovEnd.classList.add("show");
